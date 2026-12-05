@@ -10,6 +10,10 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-05
+
+Cesium 1.148 is supported. No public API changed.
+
 ### Added
 
 - Cesium 1.148 support. The peer range is `>=1.142.0 <1.149.0`. Widening it
@@ -474,7 +478,8 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v1.1.0...v1.1.1
