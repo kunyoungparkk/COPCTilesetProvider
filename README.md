@@ -28,7 +28,7 @@ viewer.camera.flyTo({ destination: provider.extent });
 npm install copc-tileset-provider cesium
 ```
 
-Cesium is a peer dependency, `>=1.142.0 <1.148.0`.
+Cesium is a peer dependency, `>=1.142.0 <1.149.0`.
 
 ## Quick start
 

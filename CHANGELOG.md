@@ -10,6 +10,26 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-05
+
+Cesium 1.148 is supported. No public API changed.
+
+### Added
+
+- Cesium 1.148 support. The peer range is `>=1.142.0 <1.149.0`. Widening it
+  took no code change: every assertion in `tests/cesium-contract.test.ts`
+  holds against 1.148.1 unaltered, and 1.142.0, 1.148.0 and 1.148.1 each put
+  47 points and 20 lit pixels on a globe whose control run lights none. On
+  the codec path, `Resource.js` and `PntsLoader.js` are unchanged. The one
+  addition to `Cesium3DTile.js` gives a tile a feature layer when its content
+  belongs to a 3D Tiles 1.1 group, and the synthetic tileset declares no
+  groups. 1.148.1 makes `Cesium3DTileset.fromUrl` read the JSON first to
+  tell a 3D Tiles 2.0 glTF tileset from a plain one; the synthetic tileset is
+  plain and takes the path it took before. On a real file with 72 hierarchy
+  pages (`autzen-2024-capacity-1000.copc.laz`, camera 1.2 km away), 1.147.0
+  and 1.148.1 load the same 102 tiles, 4,608,552 points and 48.18 MB, expand
+  the same 38 pages, and fail none.
+
 ## [2.1.0] — 2026-11-11
 
 Four fixes found by opening real public files with 2.0.0: a file that vanished
@@ -458,7 +478,8 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v1.1.0...v1.1.1
