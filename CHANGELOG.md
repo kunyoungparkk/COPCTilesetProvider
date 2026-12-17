@@ -10,6 +10,11 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.2.1] — 2026-12-18
+
+South African Lo-zone files no longer land mirrored on a fresh install, and
+a `crs` with `+axis=wsu` places them too. No public API changed.
+
 ### Fixed
 
 - Files in the Hartebeesthoek94 Lo zones (EPSG:2046 to 2055, South Africa)
@@ -510,7 +515,8 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.1...HEAD
+[2.2.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v1.1.1...v2.0.0
