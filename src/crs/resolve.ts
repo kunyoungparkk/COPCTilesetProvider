@@ -38,8 +38,9 @@ export function resolveCrsDefinition(wkt: string): string {
   }
 
   // Parsed here rather than left to the transform, which knows no EPSG code
-  // to name: measured, proj4 2.21 cannot read 35 of EPSG's own WKT1 systems
-  // (Hartebeesthoek94's Lo zones among them), and throws a bare string.
+  // to name: measured, proj4 2.23 cannot read 5 of EPSG's 5,198 projected and
+  // geographic 2D systems as WKT1 (2.21 could not read 35), and throws a bare
+  // string.
   try {
     new proj4.Proj(horizontal.wkt);
   } catch {

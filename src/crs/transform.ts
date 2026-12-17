@@ -71,6 +71,31 @@ function metresPerUnit(definition: string): number {
 }
 
 /**
+ * Whether proj4 may apply the axes a definition states (its `enforceAxis`,
+ * which it leaves off unless asked).
+ *
+ * Left off, proj4 drops axis directions: a westing is read as an easting and
+ * a southing as a northing. Measured, Hartebeesthoek94 / Lo19 (`+axis=wsu`,
+ * and the axes proj4 2.23 reads Transverse Mercator South Orientated with)
+ * lands mirrored across the equator and the central meridian, 7,042 km from
+ * where PROJ puts it; turned on, under a millimetre.
+ *
+ * Turned on for every definition, proj4 would also apply axis order and swap
+ * x and y wherever the north–south axis is listed first. This module takes x
+ * as the east–west coordinate and y as the north–south one, whatever order a
+ * definition lists them in, and proj4 does read a north-first order: measured
+ * on proj4 2.23, 1,569 of EPSG's 5,198 projected and geographic 2D systems
+ * written as WKT2 give axes `neu` (as WKT1, every one proj4 can read gives
+ * `enu` but the 27 south-orientated ones). So it is turned on only where the
+ * east–west axis comes first, which leaves nothing for proj4 to reorder.
+ */
+function canEnforceAxis(definition: string): boolean {
+  // Absent from proj4's published `Projection` type, as in `metresPerUnit`.
+  const { axis } = new proj4.Proj(definition) as unknown as { axis: string };
+  return /^[ew][ns]/.test(axis);
+}
+
+/**
  * Refuses a `geoidHeight` that is not a finite number, before `project`
  * (below) ever adds it to `z`. See `CrsGeoidHeightNotFiniteError`'s own doc
  * comment for why nothing downstream catches this on its own.
@@ -131,12 +156,13 @@ export function createTransformFromDefinition(
 
   const toWgs84Projection = proj4(definition, WGS84);
   const metresPerZ = metresPerVerticalUnit ?? metresPerUnit(definition);
+  const enforceAxis = canEnforceAxis(definition);
 
   // Named rather than inlined into both members: the two outputs must come
   // from one projection, or a caller could place a bounding volume by one
   // rule and its points by another.
   const project = (x: number, y: number, z: number): [number, number, number] => {
-    const [longitude, latitude] = toWgs84Projection.forward([x, y]);
+    const [longitude, latitude] = toWgs84Projection.forward([x, y], enforceAxis);
     return [longitude, latitude, z * metresPerZ + geoidHeight];
   };
 

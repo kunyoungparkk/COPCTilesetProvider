@@ -40,7 +40,7 @@ This package ships no license file of its own; `Apache-2.0` is what its
 `package.json` declares. The canonical text of that license is at
 https://www.apache.org/licenses/LICENSE-2.0.
 
-## proj4 2.21.0 — MIT
+## proj4 2.23.0 — MIT
 
 ```
 ## Proj4js -- Javascript reprojection library. 
