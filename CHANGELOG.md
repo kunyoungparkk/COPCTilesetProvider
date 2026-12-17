@@ -13,19 +13,34 @@ minors could carry behaviour changes, as 0.2.0 did.
 ### Fixed
 
 - Files in the Hartebeesthoek94 Lo zones (EPSG:2046 to 2055, South Africa)
-  are refused again instead of drawn on the wrong side of the globe. proj4
-  2.23.0, which a fresh install of 2.2.0 resolves to, reads their projection
-  (Transverse Mercator, south orientated) where 2.21 could not, and keeps its
-  westward and southward axes in a field this library's transform never
-  applies. Westings were read as eastings and southings as northings, so
-  every point landed mirrored across the equator and the central meridian:
-  5,103 to 7,042 km off over the ten zones. A file WKT whose axes run west or
-  south is now refused with `CrsDefinitionRequiredError`, reason
-  `'wkt-unreadable'`, on any proj4 version. Over EPSG's 5,198 projected and
-  geographic 2D systems, the 3,144 that open from the file's own WKT on proj4
-  2.23 all land within 1.35 m of PROJ, as the 3,143 did on 2.21. The
-  lockfile now pins proj4 2.23.0, so the test suite runs on what a fresh
-  install gets.
+  are placed where they belong. proj4 2.23.0, which a fresh install of 2.2.0
+  resolves to, reads their projection (Transverse Mercator, south
+  orientated) where 2.21 could not, and keeps its westward and southward
+  axes in a field it applies only when asked. The transform never asked, so
+  westings were read as eastings and southings as northings, and every point
+  landed mirrored across the equator and the central meridian: 5,103 to
+  7,042 km off over the ten zones. The transform now has proj4 apply those
+  directions. On proj4 2.23 the ten zones open from the file's own WKT and
+  land within a millimetre of PROJ. On 2.21 and 2.22, which cannot read
+  that WKT, they are still refused with `CrsDefinitionRequiredError`, reason
+  `'wkt-unreadable'`.
+- A `crs` definition whose axes run west or south, east–west axis first
+  (`+axis=wsu`, or the same stated in WKT), is applied with those
+  directions. They were dropped, so PROJ's own proj4 string for a Lo zone,
+  the kind `CrsDefinitionRequiredError` sends the caller to epsg.io for,
+  mirrored the file the same way on every proj4 version. With them, the ten
+  zones land within a millimetre of PROJ. Axis order is still not applied:
+  x stays the east–west coordinate where a definition lists the north–south
+  axis first, as WKT2 does for 1,569 EPSG systems. Over every EPSG projected
+  and geographic 2D system as WKT1, ESRI WKT1, WKT2 and PROJ's proj4 string,
+  the 27 south-orientated ones are the only ones whose placement changed.
+
+### Changed
+
+- The lockfile pins proj4 2.23.0, so the test suite runs on what a fresh
+  install gets. Over EPSG's 5,198 projected and geographic 2D systems, the
+  3,154 that open from the file's own WKT on proj4 2.23 all land within
+  1.35 m of PROJ, as the 3,143 did on 2.21.
 
 ## [2.2.0] — 2026-12-05
 

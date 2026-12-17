@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { autzenWkt } from './autzen-wkt.js';
-import { WGS84_GEOGRAPHIC } from './epsg-wkt.js';
+import { HARTEBEESTHOEK94_LO15, SWEREF99_TM_WKT2, WGS84_GEOGRAPHIC } from './epsg-wkt.js';
 import { geodeticToEcef, resolveCrsDefinition } from '../src/crs/index.js';
 // The Worker's entry point, imported here the way the Worker will import it.
 import { createTransformFromDefinition } from '../src/crs/worker.js';
@@ -456,6 +456,52 @@ describe('createTransformFromDefinition refuses what it cannot carry across a re
 
     expect(caught).toBeInstanceOf(CrsDefinitionUnusableError);
     expect((caught as CrsDefinitionUnusableError).reason).toBe('missing-projection');
+  });
+});
+
+describe('axes that run west or south', () => {
+  // A point in each zone and where PROJ 9.8.1 puts it: PROJ projected the
+  // longitude and latitude to x and y, in the order EPSG gives the axes
+  // (westing, then southing).
+  const LO15_POINT = { x: 53_858.5028849053, y: 2_535_220.4668124304, longitude: 14.475, latitude: -22.915 };
+  const LO19_POINT = { x: 474.3531491869338, y: 3_500_825.5209269095, longitude: 18.995, latitude: -31.63 };
+
+  // A westing read as an easting lands across the central meridian, and a
+  // southing read as a northing across the equator: thousands of kilometres,
+  // where a right answer is within millimetres.
+  const placementError = (
+    transform: ReturnType<typeof createTransformFromDefinition>,
+    point: typeof LO19_POINT,
+  ): number =>
+    metresApart(
+      transform.toEcef(point.x, point.y, 0),
+      geodeticToEcef(point.longitude, point.latitude, 0),
+    );
+
+  it("places Hartebeesthoek94 / Lo19 from PROJ's own proj4 string, +axis=wsu included", () => {
+    // PROJ 9.8.1's own proj4 string for EPSG:2048 (`CRS.to_proj4()`): the
+    // kind CrsDefinitionRequiredError sends the caller to epsg.io for.
+    const transform = createTransformFromDefinition(
+      '+proj=tmerc +axis=wsu +lat_0=0 +lon_0=19 +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs +type=crs',
+    );
+
+    expect(placementError(transform, LO19_POINT)).toBeLessThan(0.01);
+  });
+
+  // proj4 2.21 cannot read this WKT at all; 2.23 reads it with axes `wsu`.
+  it("places Hartebeesthoek94 / Lo15 from the file's own WKT", () => {
+    const transform = createTransformFromDefinition(resolveCrsDefinition(HARTEBEESTHOEK94_LO15));
+
+    expect(placementError(transform, LO15_POINT)).toBeLessThan(0.01);
+  });
+
+  // The direction is applied, the order is not: x stays the east–west
+  // coordinate even where the definition lists northing first.
+  it('keeps x as the easting for a definition that lists northing first', () => {
+    const transform = createTransformFromDefinition(SWEREF99_TM_WKT2);
+    const SWEREF_POINT = { x: 609_924.4489727435, y: 6_877_630.37144294, longitude: 17.1, latitude: 62.015 };
+
+    expect(placementError(transform, SWEREF_POINT)).toBeLessThan(0.01);
   });
 });
 
