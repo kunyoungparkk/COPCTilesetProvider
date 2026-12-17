@@ -5,6 +5,7 @@ import {
   KGD2002_CENTRAL_BELT,
   KOREAN_1985_MODIFIED_CENTRAL_BELT,
   VN2000_UTM_48N,
+  WGS84_EASE_GRID_2_GLOBAL,
   WGS84_GEOGRAPHIC,
 } from './epsg-wkt.js';
 import { resolveCrsDefinition } from '../src/crs/index.js';
@@ -81,6 +82,13 @@ describe('resolveCrsDefinition on systems a writer stores', () => {
   });
 
   it("refuses a trusted datum whose WKT proj4 cannot read, rather than throwing proj4's own string", () => {
+    expect(() => resolveCrsDefinition(WGS84_EASE_GRID_2_GLOBAL)).toThrow(
+      expect.objectContaining({ epsgCode: 6933, reason: 'wkt-unreadable' }),
+    );
+  });
+
+  // proj4 2.23 reads this one, so the refusal must not hang on proj4 throwing.
+  it('refuses a trusted datum whose axes run west and south', () => {
     expect(() => resolveCrsDefinition(HARTEBEESTHOEK94_LO15)).toThrow(
       expect.objectContaining({ epsgCode: 2046, reason: 'wkt-unreadable' }),
     );

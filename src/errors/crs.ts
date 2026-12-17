@@ -32,7 +32,9 @@ export class CrsCodeNotFoundError extends CopcTilesetError {
  * zero shift to WGS84 for (`crs/null-shift-datums.ts`). proj4 would apply no
  * shift and every point would land tens to hundreds of metres off with
  * nothing thrown, so the file is refused instead. `'wkt-unreadable'`: proj4
- * could not parse the file's own description of the system.
+ * could not parse the file's own description of the system, or parsed it with
+ * an axis running west or south, which this library would read as east or
+ * north and so mirror every point.
  *
  * The message carries the code the file names and the call that fixes it.
  */
