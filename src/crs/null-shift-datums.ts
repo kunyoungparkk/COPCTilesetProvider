@@ -12,12 +12,13 @@
  * has to be given its definition by the caller, with the shift written in.
  *
  * Measured over every non-deprecated EPSG projected and geographic 2D system
- * PROJ 9.8.1 could give a non-ballpark answer for (5,198): the 3,143 whose
- * datum is listed here all land within 1.35 m of PROJ through proj4 2.21 and
- * the file's own WKT. The largest gaps are NAD83 realizations (CSRS, HARN),
- * where EPSG publishes a zero transformation alongside the non-zero one PROJ
- * prefers. Of the 2,020 left out, 1,775 would have been further off than
- * PROJ's own stated accuracy.
+ * PROJ 9.8.1 could give a non-ballpark answer for (5,198): the 3,144 whose
+ * datum is listed here and that `resolveCrsDefinition` accepts all land within
+ * 1.35 m of PROJ through proj4 2.23 and the file's own WKT (3,143 through
+ * 2.21, which cannot read one of them). The largest gaps are NAD83
+ * realizations (CSRS, HARN), where EPSG publishes a zero transformation
+ * alongside the non-zero one PROJ prefers. Of the 2,020 left out, 1,775 would
+ * have been further off than PROJ's own stated accuracy.
  *
  * Generated from PROJ 9.8.1's proj.db (EPSG v12.029, 2025-10-02), with WGS 84
  * itself (6326) added because it needs no transformation to list:
