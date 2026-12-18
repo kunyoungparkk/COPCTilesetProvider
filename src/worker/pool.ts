@@ -199,16 +199,19 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
   let destroyed = false;
 
   /**
-   * `spawn` cannot make a Worker, or the port it just made cannot even
-   * accept the `init` message — either way this attempt never produced a
-   * slot. Unlike `handleMessage`'s `failed`-init branch — whose own comment
-   * says "there is no healthy sibling in this failure mode", true there
-   * because `init` fails only on the one pool-wide `definition` — a `spawn`
-   * or `post` failure says nothing about any *other* slot: a sibling
-   * spawned earlier can be perfectly healthy and busy on its own task right
-   * now. So the waiting backlog is only failed when this was the pool's
-   * last hope of ever draining it — `slots.length === 0` — and otherwise
-   * left alone, for a healthy sibling (or a later `encode()`) to serve.
+   * `spawn` cannot make a Worker, the port it just made cannot even accept
+   * the `init` message, or the Worker errored before it ever answered `init`
+   * — either way this attempt never produced a usable slot. Unlike
+   * `handleMessage`'s `failed`-init branch — whose own comment says "there
+   * is no healthy sibling in this failure mode", true there because `init`
+   * fails only on the one pool-wide `definition` — none of these is decided
+   * by `definition`, so none says anything certain about any *other* slot:
+   * a sibling spawned earlier can be perfectly healthy and busy on its own
+   * task right now, and one still starting answers for itself by becoming
+   * ready or failing the same way. So the waiting backlog is only failed
+   * when this was the pool's last hope of ever draining it —
+   * `slots.length === 0` — and otherwise left alone, for a healthy sibling
+   * (or a later `encode()`) to serve.
    */
   function failIfHopeless(error: Error): void {
     if (slots.length > 0) return;
@@ -412,6 +415,18 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
 
   function handlePortError(slot: Slot, error: Error): void {
     removeSlot(slot);
+    if (!slot.ready) {
+      // The Worker never started — a browser that refuses its script (a
+      // `worker-src` CSP that forbids `blob:`) fires exactly this. Nothing
+      // was posted to it, but the waiting tasks were counting on it.
+      // Spawning a replacement would ask the browser the same question, and
+      // when every Worker is refused that is a loop, so this is
+      // `failIfHopeless`'s case: a sibling still starting may yet serve the
+      // waiting tasks, and once none is left they fail with this error
+      // instead of holding their leases forever.
+      failIfHopeless(error);
+      return;
+    }
     const task = slot.busy;
     slot.busy = undefined;
     // A crash between tasks (nothing assigned) or after this task was

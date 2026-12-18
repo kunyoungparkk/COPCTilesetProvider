@@ -457,6 +457,63 @@ describe('createWorkerPool lifecycle', () => {
     expect(dead.posted.map((message) => message.kind)).toEqual(['init', 'encode']);
   });
 
+  it('a Worker that errors before it is ready fails the waiting tasks once no port is left, and spawns no replacement', async () => {
+    // What a browser does when it refuses to start the Worker at all — a
+    // `worker-src` CSP that forbids the bundled Worker's `blob:` URL fires
+    // `error` on it and never runs a line of its script (measured in
+    // Chromium). No task was ever posted to it, so failing a busy task
+    // fails nothing; the waiting ones need settling too.
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    const verdict = pool.encode(request());
+    if (verdict.verdict !== 'admitted') throw new Error('unreachable');
+    const blocked = ports[0];
+    if (blocked === undefined) throw new Error('expected a port to have been spawned');
+
+    const refusal = new Error('blocked');
+    blocked.raiseError(refusal);
+
+    const settlement = await settleWith(verdict.pnts);
+    if (settlement.state !== 'rejected') throw new Error(`expected a rejection, got ${settlement.state}`);
+    expect(settlement.reason).toBe(refusal);
+    expect(budget.stats().decode.inUse).toBe(0);
+    expect(blocked.terminated).toBe(true);
+    expect(ports).toHaveLength(1);
+  });
+
+  it('a Worker that errors before it is ready leaves the waiting tasks to a sibling still starting, and spawns no replacement', async () => {
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    const first = pool.encode(request());
+    const second = pool.encode(request());
+    if (first.verdict !== 'admitted' || second.verdict !== 'admitted') throw new Error('unreachable');
+    const [early, late] = ports;
+    if (early === undefined || late === undefined) throw new Error('expected two ports to have been spawned');
+
+    // The sibling may still start. And a replacement would be asked the same
+    // question the browser just refused — spawning one per refusal is a loop
+    // when every Worker is refused, so nothing spawns here.
+    early.raiseError(new Error('blocked'));
+    expect((await settleWith(first.pnts)).state).toBe('pending');
+    expect((await settleWith(second.pnts)).state).toBe('pending');
+    expect(ports).toHaveLength(2);
+
+    // The sibling is refused too: no port is left to serve either task.
+    const refusal = new Error('blocked again');
+    late.raiseError(refusal);
+    for (const pnts of [first.pnts, second.pnts]) {
+      const settlement = await settleWith(pnts);
+      if (settlement.state !== 'rejected') throw new Error(`expected a rejection, got ${settlement.state}`);
+      expect(settlement.reason).toBe(refusal);
+    }
+    expect(budget.stats().decode.inUse).toBe(0);
+    expect(ports).toHaveLength(2);
+  });
+
   it('destroy() settles every outstanding promise exactly once, releases every lease, and terminates every port', async () => {
     const { spawn, ports } = fakeSpawner();
     const budget = createBudget({ decodeJobs: 4 });
