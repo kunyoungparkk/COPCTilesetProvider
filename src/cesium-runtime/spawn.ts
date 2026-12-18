@@ -2,6 +2,13 @@ import workerSource from 'virtual:worker-source';
 import { WorkerBundleMissingError } from '../errors/index.js';
 import type { FromWorker, ToWorker, WorkerPort } from '../worker/protocol.js';
 
+const WORKER_DID_NOT_START =
+  'The Worker failed to start, and the browser passed no reason to the page ' +
+  '(its console may name one). One cause is a Content-Security-Policy whose ' +
+  'worker-src forbids the URL the Worker loads from — the default Worker loads ' +
+  "from a blob: URL. `fromUrl`'s `spawnWorker` option starts one from a URL you " +
+  'choose; the README shows how.';
+
 /**
  * A browser `Worker` behind `WorkerPort`.
  *
@@ -16,7 +23,13 @@ export function browserPort(worker: Worker): WorkerPort {
     onMessage: (handler: (message: FromWorker) => void) =>
       worker.addEventListener('message', (event) => handler(event.data as FromWorker)),
     onError: (handler: (error: Error) => void) =>
-      worker.addEventListener('error', (event) => handler(new Error(event.message))),
+      worker.addEventListener('error', (event) =>
+        // An uncaught exception inside the Worker arrives as an `ErrorEvent`
+        // with its own message. A Worker the browser would not start at all
+        // arrives as a plain `Event`, whose `message` is undefined despite
+        // the DOM typing — measured in Chromium under `worker-src 'self'`.
+        handler(new Error(event.message || WORKER_DID_NOT_START)),
+      ),
     terminate: () => worker.terminate(),
   };
 }

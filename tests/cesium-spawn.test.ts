@@ -51,6 +51,33 @@ describe('browserPort', () => {
     expect(second).toHaveBeenCalledTimes(1);
   });
 
+  it('says why when the browser reports a Worker error with no message', () => {
+    // A browser that refuses to start the Worker — a `worker-src` CSP that
+    // forbids its URL — fires a plain `error` Event, which has no `message`
+    // (measured in Chromium). Passed through, that reaches the caller's
+    // failed tile as an empty error.
+    let fire: ((event: object) => void) | undefined;
+    const worker = {
+      addEventListener: vi.fn((type: string, listener: (event: object) => void) => {
+        if (type === 'error') fire = listener;
+      }),
+      postMessage: vi.fn(),
+      terminate: vi.fn(),
+    };
+    const port = browserPort(worker as unknown as Worker);
+    const errors: Error[] = [];
+    port.onError((error) => errors.push(error));
+    fire?.({});
+    fire?.({ message: 'Uncaught RangeError: boom' });
+
+    const [refused, crashed] = errors;
+    expect(refused?.message).toContain('Content-Security-Policy');
+    expect(refused?.message).toContain('spawnWorker');
+    // An uncaught exception inside the Worker carries its own message, which
+    // is the better answer.
+    expect(crashed?.message).toBe('Uncaught RangeError: boom');
+  });
+
   it('hands postMessage the buffers it was told to transfer', () => {
     const worker = { addEventListener: vi.fn(), postMessage: vi.fn(), terminate: vi.fn() };
     const port = browserPort(worker as unknown as Worker);

@@ -10,6 +10,18 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+### Fixed
+
+- Under a Content-Security-Policy whose `worker-src` forbids `blob:`, tiles
+  no longer wait forever. The browser refuses to start the default Worker,
+  which loads from a `blob:` URL, and the pool dropped that Worker without
+  failing the tiles waiting for it, so they kept their decode slots and the
+  tileset never finished loading. They now fail once no Worker is left to
+  serve them, and the error says the Worker failed to start and points to
+  `spawnWorker`; before, its message was empty. In headless Chromium with
+  `worker-src 'self'`, 2.2.1 had loaded nothing after 400 frames (17 s); the
+  tile now fails in 1.2 s.
+
 ## [2.2.1] — 2026-12-18
 
 South African Lo-zone files no longer land mirrored on a fresh install, and
