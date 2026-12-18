@@ -1,7 +1,8 @@
 # fixtures
 
-Pinned byte slices from a real COPC file, plus synthetic layouts built in the
-tests. Committed bytes only — the suite never fetches anything.
+Pinned byte slices from real COPC files, a table of every EPSG system as PROJ
+places it, plus synthetic layouts built in the tests. Committed bytes only —
+the suite never fetches anything.
 
 ## The anchor
 
@@ -40,7 +41,20 @@ and SoFi's is 86 KB against Autzen's 8.7 KB; the VLR region is unneeded
 because the format-6 tests build their transform from EPSG:32611's proj4
 definition directly rather than from the file's WKT.
 
+## Every EPSG system
+
+`epsg-sweep.json` is not cut from a file. It holds all 5,198 non-deprecated
+EPSG projected and geographic 2D systems PROJ can answer for without a
+ballpark transformation: each one's WKT1 as PROJ writes it, a point in the
+middle of its area of use, and where PROJ places that point on WGS 84.
+`tests/crs-epsg-sweep.test.ts` runs Decision 6's rule over every one, so a
+proj4 release that changes how it reads some WKT shows up there.
+
+`python -I fixtures/epsg-sweep.py` writes it, with pyproj installed; the file
+records the pyproj, PROJ and EPSG versions it came from. One system per line,
+so a regeneration's diff shows which systems moved.
+
 ## Regenerating
 
-`node fixtures/cut.mjs` re-cuts them from both source URLs, next to the slices
+`node fixtures/cut.mjs` re-cuts the COPC slices from both source URLs, next to the slices
 it writes. It needs the network, so run it by hand; CI never does.

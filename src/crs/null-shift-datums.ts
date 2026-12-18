@@ -18,7 +18,9 @@
  * 2.21, which cannot read 11 of them). The largest gaps are NAD83
  * realizations (CSRS, HARN), where EPSG publishes a zero transformation
  * alongside the non-zero one PROJ prefers. Of the 2,020 left out, 1,775 would
- * have been further off than PROJ's own stated accuracy.
+ * have been further off than PROJ's own stated accuracy. The 1.35 m holds in
+ * CI: `tests/crs-epsg-sweep.test.ts` reruns all 5,198 from
+ * `fixtures/epsg-sweep.json`.
  *
  * Generated from PROJ 9.8.1's proj.db (EPSG v12.029, 2025-10-02), with WGS 84
  * itself (6326) added because it needs no transformation to list:
