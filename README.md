@@ -155,7 +155,9 @@ its batch table is what gives Cesium's style language. glTF is on
 the roadmap after v1.
 
 **A strict `worker-src` CSP blocks the default Worker.** It loads from a
-`blob:` URL. If your policy forbids `blob:`, supply your own Worker:
+`blob:` URL. Where your policy forbids `blob:`, nothing draws and Cesium
+reports each tile as failed, with an error saying the Worker failed to start.
+Supply your own Worker instead:
 
 ```js
 // 1. Your own Worker module — the subpath installs itself when evaluated.
