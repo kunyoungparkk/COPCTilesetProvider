@@ -1,0 +1,27 @@
+# CI installs from the lockfile, but a user's fresh install resolves every
+# dependency to the newest version its range allows. The two drifted apart
+# once already: proj4 2.23.0 reached users while the lockfile still pinned
+# 2.21, and it misplaced South African files that CI never saw.
+#
+# `lockfile-only` moves the lockfile to what a fresh install would get, in a
+# pull request CI runs on, and never touches the ranges in package.json.
+#
+# What it cannot see: npm sub-dependencies. Dependabot updates only the
+# packages package.json names, so wkt-parser, which proj4 depends on and
+# which reads every file's WKT, moves only when proj4 itself does.
+#
+# A runtime bump fails tests/manifest.test.ts until `npm run notices` is
+# committed to its branch. That is deliberate: the notices ship in dist/ and
+# name each bundled version.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: lockfile-only
+    groups:
+      # One pull request a week for the toolchain. Runtime dependencies stay
+      # one per pull request, so each lands with its own CI result.
+      dev-toolchain:
+        dependency-type: development
