@@ -4,6 +4,10 @@
 
 Stream static [COPC](https://copc.io/) point clouds into [CesiumJS](https://cesium.com/platform/cesiumjs/) — no pre-tiling, no backend, no conversion step.
 
+**[Live demo](https://kunyoungparkk.github.io/COPCTilesetProvider/)** — the
+81 MB Autzen scan streamed from its public bucket, with a counter of every
+Range request and byte it takes.
+
 [![CI](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml/badge.svg)](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/copc-tileset-provider.svg)](https://www.npmjs.com/package/copc-tileset-provider)
 
