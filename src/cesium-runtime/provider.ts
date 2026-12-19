@@ -27,6 +27,48 @@ import { spawnBundledWorker } from './spawn.js';
 /** OVERVIEW §7's default. Cesium's own knob, passed straight through. */
 const DEFAULT_MAXIMUM_SCREEN_SPACE_ERROR = 16;
 
+/**
+ * Starts one Worker before there is a pool to own it.
+ *
+ * `take` hands the port over once; `discard` terminates it unless `take`
+ * already did. A `spawn` that throws is not reported: nothing is waiting on
+ * this Worker, and the pool calls `spawn` again when a tile needs one, where
+ * the failure reaches that tile.
+ *
+ * A Worker that fails before `take` is discarded as well. Nobody else is
+ * listening yet — a browser that refuses the Worker's script says so within
+ * milliseconds, long before the file is open — and a pool handed that port
+ * would wait on its `init` forever.
+ *
+ * Exported for `tests/cesium-provider.test.ts`; `fromUrl` is its one caller.
+ */
+export function startWorkerEarly(spawn: () => WorkerPort): {
+  take(): WorkerPort | undefined;
+  discard(): void;
+} {
+  let port: WorkerPort | undefined;
+  try {
+    port = spawn();
+  } catch {
+    // Left for the pool to meet again, as the doc above says.
+  }
+  const discard = (): void => {
+    port?.terminate();
+    port = undefined;
+  };
+  // Stays registered after `take`, where `port` is `undefined` and it does
+  // nothing: the port's failures are the pool's to handle from then on.
+  port?.onError(discard);
+  return {
+    take: () => {
+      const taken = port;
+      port = undefined;
+      return taken;
+    },
+    discard,
+  };
+}
+
 /** The file's root page always describes the octree from this key. */
 const ROOT_KEY = { depth: 0, x: 0, y: 0, z: 0 };
 
@@ -61,6 +103,10 @@ export interface COPCTilesetProviderOptions {
    * Supply one to escape a `worker-src` CSP that blocks `blob:`, to reuse a
    * Worker you already own, or to run outside a browser — the test suite
    * passes a `node:worker_threads` port this way.
+   *
+   * Called once as `fromUrl` starts, and again for each further Worker the
+   * pool adds. A port it returned is terminated when the provider is
+   * destroyed, or when `fromUrl` rejects.
    */
   readonly spawnWorker?: () => WorkerPort;
   /**
@@ -375,6 +421,38 @@ export class COPCTilesetProvider {
       throw new InvalidSourceUrlError(url);
     }
 
+    // One Worker starts here, before the first request, so that its start-up
+    // runs while this call waits on its reads. Left to the pool, the first
+    // Worker starts when the first tile's bytes arrive, and that tile waits
+    // for it. Measured (2026-12-19, headless Chromium on SwiftShader, 4 cores,
+    // Autzen served locally with 40 ms added to each Range request, 12
+    // interleaved runs each, time to the first point on screen): 2.33 s
+    // median (2.16–2.49) left to the pool, 1.93 s (1.70–2.09) started here.
+    // Here rather than once the file is open: by then the first frames want
+    // the processor too, and a 10-run comparison of the three gave 2.50 s
+    // left to the pool, 2.37 s once the file is open and 2.04 s here. Only
+    // one Worker: the rest of the pool still spawns as the work for it
+    // arrives.
+    const spawnWorker = options.spawnWorker ?? spawnBundledWorker;
+    const early = startWorkerEarly(spawnWorker);
+    try {
+      return await COPCTilesetProvider.#open(url, options, () => early.take() ?? spawnWorker());
+    } catch (thrown) {
+      // No provider is returned to destroy it.
+      early.discard();
+      throw thrown;
+    }
+  }
+
+  /**
+   * `fromUrl` past its entry checks. `spawn` is what the Worker pool calls for
+   * each Worker it needs.
+   */
+  static async #open(
+    url: string,
+    options: COPCTilesetProviderOptions,
+    spawn: () => WorkerPort,
+  ): Promise<COPCTilesetProvider> {
     // A conditional spread rather than `{ fetch: options.fetch }`:
     // `exactOptionalPropertyTypes` treats an explicit `undefined` as a
     // different thing from an absent key, and `RangeReaderOptions.fetch` only
@@ -479,13 +557,11 @@ export class COPCTilesetProvider {
       URL.revokeObjectURL(blobUrl);
     }
 
-    // Built only now, after the tileset exists: spawning is lazy (nothing is
-    // spawned until the first decode job), so there is nothing to destroy
-    // yet regardless — but if `Cesium3DTileset.fromUrl` above had thrown, a
-    // pool built any earlier would be unreachable and undestroyable, since
-    // no provider is ever returned to hold it.
+    // Built only now, after the tileset exists: if `Cesium3DTileset.fromUrl`
+    // above had thrown, a pool built any earlier would be unreachable and
+    // undestroyable, since no provider is ever returned to hold it.
     const workerPool = createWorkerPool({
-      spawn: options.spawnWorker ?? spawnBundledWorker,
+      spawn,
       definition,
       // Conditional spread for the same `exactOptionalPropertyTypes` reason as
       // the `fetch` one above.
@@ -494,7 +570,6 @@ export class COPCTilesetProvider {
       budget,
       size: workerPoolSize,
     });
-
     // Decision 2's second constraint: the codec branch skips Cesium's own
     // content classification, so nothing sets `_runtimeContentCodec` but us.
     (tileset as unknown as { _runtimeContentCodec: unknown })._runtimeContentCodec = createCodec({
@@ -507,7 +582,7 @@ export class COPCTilesetProvider {
       hierarchyPagesExpanded,
     } satisfies CodecContext);
 
-    return new COPCTilesetProvider({
+    const provider = new COPCTilesetProvider({
       tileset,
       extent: measureExtent(file.header, transform),
       rangeReader: reader,
@@ -518,6 +593,11 @@ export class COPCTilesetProvider {
       hierarchyPagesExpanded,
       blobUrl,
     });
+    // The pool takes over the Worker `fromUrl` started and sends it `init`.
+    // Only now: from here on the pool holds a live Worker, and the provider
+    // is what destroys it.
+    workerPool.warm();
+    return provider;
   }
 
   /**

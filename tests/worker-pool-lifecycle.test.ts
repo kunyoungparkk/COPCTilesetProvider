@@ -514,6 +514,38 @@ describe('createWorkerPool lifecycle', () => {
     expect(ports).toHaveLength(2);
   });
 
+  it('a warmed port that never starts is terminated, and the next encode spawns a fresh one', async () => {
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    pool.warm();
+    const blocked = ports[0];
+    if (blocked === undefined) throw new Error('expected a port to have been spawned');
+    // Nothing is waiting, so there is nothing to fail — only a dead port to
+    // drop.
+    expect(() => blocked.raiseError(new Error('blocked'))).not.toThrow();
+    expect(blocked.terminated).toBe(true);
+
+    const verdict = pool.encode(request());
+    if (verdict.verdict !== 'admitted') throw new Error('unreachable');
+    expect(ports).toHaveLength(2);
+    readyAll(ports);
+    const fresh = ports[1];
+    if (fresh === undefined) throw new Error('expected a fresh port to have been spawned');
+    expect(encodeMessages(fresh)).toHaveLength(1);
+  });
+
+  it('warm() after destroy() spawns nothing', () => {
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    pool.destroy();
+    pool.warm();
+    expect(ports).toHaveLength(0);
+  });
+
   it('destroy() settles every outstanding promise exactly once, releases every lease, and terminates every port', async () => {
     const { spawn, ports } = fakeSpawner();
     const budget = createBudget({ decodeJobs: 4 });

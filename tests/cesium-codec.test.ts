@@ -257,6 +257,9 @@ describe('a hierarchy tile', () => {
         encodeWhenAdmitted: () => {
           throw new Error('a hierarchy tile must never reach the Worker pool');
         },
+        warm: () => {
+          /* unused */
+        },
         destroy: () => {
           /* unused */
         },
@@ -367,6 +370,9 @@ describe('an unknown entry', () => {
         },
         encodeWhenAdmitted: () => {
           throw new Error('unused');
+        },
+        warm: () => {
+          /* unused */
         },
         destroy: () => {
           /* unused */

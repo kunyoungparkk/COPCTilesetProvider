@@ -97,6 +97,16 @@ export interface WorkerPool {
    */
   encodeWhenAdmitted(request: EncodeRequest, signal?: AbortSignal): Promise<ArrayBuffer>;
   /**
+   * Starts one port now if the pool has none, so its start-up — a Worker
+   * thread, the bundle's evaluation, `init` — overlaps whatever the caller
+   * does before the first `encode` instead of delaying that task.
+   *
+   * It admits nothing and waits on nothing. A port that cannot be made, or
+   * that never starts, is dropped like any other, and the first `encode`
+   * spawns again.
+   */
+  warm(): void;
+  /**
    * Fails every outstanding task, releases every lease, terminates every
    * port, and rejects further admission. Each task is settled exactly once
    * regardless of whether `destroy()` or its own reply gets there first.
@@ -593,6 +603,11 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
   return {
     encode: admitRequest,
     encodeWhenAdmitted,
+
+    warm(): void {
+      if (destroyed || slots.length > 0) return;
+      spawnSlot();
+    },
 
     destroy(): void {
       // Flips the one flag `admitRequest` checks, so no further work is
