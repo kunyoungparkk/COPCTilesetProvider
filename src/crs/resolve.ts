@@ -16,6 +16,13 @@ import { NULL_SHIFT_DATUMS } from './null-shift-datums.js';
  * definition with the shift written in. The table's own comment has the
  * measurement behind both.
  *
+ * The system's own EPSG code decides nothing here: the trust is the datum's,
+ * and the transform reads the WKT's numbers. The code is what a refusal
+ * names, so the caller knows which definition to look up. A system that names
+ * none — autzen.small and nyc in the public hobu-lidar bucket use ESRI-style
+ * names — opens the same way, and its refusal is `CrsCodeNotFoundError`,
+ * which offers the fixes without a code.
+ *
  * This runs on the main thread, at `fromUrl` time, because its failures have
  * to reject `fromUrl`: thrown inside a Worker, the same error would reach the
  * caller as an opaque `messageerror`. What crosses to a Worker is the answer,
@@ -34,7 +41,7 @@ export function resolveCrsDefinition(wkt: string): string {
   }
 
   if (horizontal.datumCode === null || !NULL_SHIFT_DATUMS.has(horizontal.datumCode)) {
-    throw new CrsDefinitionRequiredError(horizontal.code, 'datum-shift-unknown');
+    throw refusal(horizontal.code, 'datum-shift-unknown');
   }
 
   // Parsed here rather than left to the transform, which knows no EPSG code
@@ -44,8 +51,16 @@ export function resolveCrsDefinition(wkt: string): string {
   try {
     new proj4.Proj(horizontal.wkt);
   } catch {
-    throw new CrsDefinitionRequiredError(horizontal.code, 'wkt-unreadable');
+    throw refusal(horizontal.code, 'wkt-unreadable');
   }
 
   return horizontal.wkt;
+}
+
+/** Decision 6's refusal, naming the system's code when it has one. */
+function refusal(
+  code: number | null,
+  reason: 'datum-shift-unknown' | 'wkt-unreadable',
+): CrsCodeNotFoundError | CrsDefinitionRequiredError {
+  return code === null ? new CrsCodeNotFoundError() : new CrsDefinitionRequiredError(code, reason);
 }

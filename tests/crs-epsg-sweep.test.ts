@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resolveCrsDefinition } from '../src/crs/resolve.js';
 import { createTransformFromDefinition } from '../src/crs/transform.js';
-import { CrsDefinitionRequiredError } from '../src/errors/index.js';
+import { CrsCodeNotFoundError, CrsDefinitionRequiredError } from '../src/errors/index.js';
+import { metresBetween } from './metres-between.js';
 
 /**
  * Decision 6 end to end over every EPSG system PROJ can answer for, as a file
@@ -40,16 +41,17 @@ const TOLERANCE_M = 1.35;
 // means proj4 stopped reading WKT it used to, and files that opened now fail.
 const ACCEPTED_AT_LEAST = 3154;
 
-/** Metres between two nearby WGS 84 positions — exact enough to tell 1.35 m from a misplacement. */
-function metresBetween(lon1: number, lat1: number, lon2: number, lat2: number): number {
-  const radius = 6378137;
-  const toRadians = Math.PI / 180;
-  let dLon = lon1 - lon2;
-  if (dLon > 180) dLon -= 360;
-  if (dLon < -180) dLon += 360;
-  const east = dLon * toRadians * radius * Math.cos(lat2 * toRadians);
-  const north = (lat1 - lat2) * toRadians * radius;
-  return Math.hypot(east, north);
+/** Each system whose definition lands its point further from PROJ's than the tolerance. */
+function misplaced(opened: readonly { system: SweepSystem; definition: string }[]): string[] {
+  const far: string[] = [];
+  for (const { system, definition } of opened) {
+    const [lon, lat] = createTransformFromDefinition(definition).toWgs84(system.x, system.y, 0);
+    const metres = metresBetween(lon, lat, system.lon, system.lat);
+    if (!(metres <= TOLERANCE_M)) {
+      far.push(`EPSG:${system.code} ${system.name}: ${metres.toFixed(3)} m`);
+    }
+  }
+  return far;
 }
 
 describe('every EPSG projected and geographic 2D system, from its own WKT', () => {
@@ -72,15 +74,7 @@ describe('every EPSG projected and geographic 2D system, from its own WKT', () =
   });
 
   it('lands every accepted system within 1.35 m of PROJ', () => {
-    const misplaced: string[] = [];
-    for (const { system, definition } of accepted) {
-      const [lon, lat] = createTransformFromDefinition(definition).toWgs84(system.x, system.y, 0);
-      const metres = metresBetween(lon, lat, system.lon, system.lat);
-      if (!(metres <= TOLERANCE_M)) {
-        misplaced.push(`EPSG:${system.code} ${system.name}: ${metres.toFixed(3)} m`);
-      }
-    }
-    expect(misplaced).toEqual([]);
+    expect(misplaced(accepted)).toEqual([]);
   });
 
   it('refuses every other system with a typed error that names its code', () => {
@@ -93,3 +87,65 @@ describe('every EPSG projected and geographic 2D system, from its own WKT', () =
     expect(accepted.length).toBeGreaterThanOrEqual(ACCEPTED_AT_LEAST);
   });
 });
+
+// The system's own code, the last node of every WKT the fixture holds.
+const OWN_AUTHORITY = /,AUTHORITY\["EPSG","\d+"\]\]$/;
+
+// How a file stores a system it knows by name but not by number: autzen.small
+// and nyc in the public hobu-lidar bucket name no EPSG code for their projected
+// systems, only for the datums beneath. The datum's code is what the rule
+// trusts, so taking the system's own code away must change neither which
+// systems open nor where they land.
+describe('every EPSG projected and geographic 2D system, with its own code taken out', () => {
+  const kept: string[] = [];
+  const opened: { system: SweepSystem; definition: string }[] = [];
+  const changed: string[] = [];
+  const untyped: string[] = [];
+  for (const system of systems) {
+    const wkt = system.wkt.replace(OWN_AUTHORITY, ']');
+    if (wkt === system.wkt) {
+      kept.push(`EPSG:${system.code} ${system.name}`);
+      continue;
+    }
+
+    let definition: string | undefined;
+    try {
+      definition = resolveCrsDefinition(wkt);
+      opened.push({ system, definition });
+    } catch (error) {
+      // No code is left to name, so CrsDefinitionRequiredError cannot be the
+      // refusal; the error that offers both fixes without one is.
+      if (!(error instanceof CrsCodeNotFoundError)) {
+        untyped.push(`EPSG:${system.code} ${system.name}: ${String(error)}`);
+      }
+    }
+    if ((definition !== undefined) !== opens(system.wkt)) {
+      changed.push(`EPSG:${system.code} ${system.name}`);
+    }
+  }
+
+  it('takes the code out of every system', () => {
+    expect(kept).toEqual([]);
+  });
+
+  it('opens exactly the systems that open with their code', () => {
+    expect(changed).toEqual([]);
+  });
+
+  it('lands every one it opens within 1.35 m of PROJ', () => {
+    expect(misplaced(opened)).toEqual([]);
+  });
+
+  it('refuses every other one with CrsCodeNotFoundError', () => {
+    expect(untyped).toEqual([]);
+  });
+});
+
+function opens(wkt: string): boolean {
+  try {
+    resolveCrsDefinition(wkt);
+    return true;
+  } catch {
+    return false;
+  }
+}

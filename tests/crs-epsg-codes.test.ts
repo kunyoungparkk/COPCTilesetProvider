@@ -44,10 +44,20 @@ describe('findHorizontalCrs on constructed systems', () => {
 
   // The coordinates here are Lambert, in feet. Answering with the geographic
   // system nested inside would read Autzen's easting of 635577 feet as degrees,
-  // so a projected system that names no EPSG code resolves to nothing at all.
-  it('returns null when the projected system carries no EPSG code', () => {
+  // so a projected system that names no EPSG code has none: 4269 belongs to
+  // something else.
+  it('has no code when the projected system carries no EPSG code', () => {
     const wkt =
       'PROJCS["Oregon",GEOGCS["NAD83",AUTHORITY["EPSG","4269"]],AUTHORITY["ESRI","102726"]]';
+
+    expect(horizontalCode(wkt)).toBeNull();
+  });
+
+  // A record cut short inside its projected system. The geographic system in
+  // it closed, but it is the datum the projection starts from, not where the
+  // points are.
+  it('has no code for a projected system whose node never closes', () => {
+    const wkt = 'PROJCS["x",GEOGCS["g",AUTHORITY["EPSG","4269"]],AUTHORITY["EPSG","2992"]';
 
     expect(horizontalCode(wkt)).toBeNull();
   });

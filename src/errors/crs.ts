@@ -1,11 +1,13 @@
 import { CopcTilesetError } from './base.js';
 
 /**
- * No horizontal EPSG code could be read from the file's WKT.
+ * No horizontal EPSG code could be read from the file's WKT, and the WKT
+ * alone is not enough to place the points (Decision 6): it names no
+ * horizontal system, or one on a datum that needs a shift, or one proj4
+ * cannot read.
  *
- * The file did not say which system its coordinates are in, in a form this
- * library can read. The caller can say it instead, or the file can be
- * re-written to say it.
+ * With no code there is no definition to point the caller to. The caller can
+ * pass one instead, or the file can be re-written to name its system.
  */
 export class CrsCodeNotFoundError extends CopcTilesetError {
   readonly code = 'crs-code-not-found';

@@ -10,6 +10,21 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+### Fixed
+
+- A file whose WKT names its horizontal system without an EPSG code of its
+  own, on a datum the library trusts, opens with nothing but its URL. It used
+  to be refused with `CrsCodeNotFoundError`, though that code decides
+  nothing: the rule trusts the datum's code, and the points are placed from
+  the WKT's numbers. Four of the 33 public COPC files in the hobu-lidar bucket
+  were refused this way — autzen.small, autzen.medium, autzen.large and nyc,
+  on NAD83(HARN) and NAD83(2011) — and now land within 1.29 m and 0 m of
+  PROJ. Taking its own code out of each of EPSG's 5,198 projected and
+  geographic 2D systems opens exactly the 3,154 that open with it, at the
+  same positions. Such a file is still refused when its datum needs a shift
+  or proj4 cannot read its WKT, with `CrsCodeNotFoundError`, since there is
+  no code for `CrsDefinitionRequiredError` to name.
+
 ## [2.3.0] — 2026-12-19
 
 The first point reaches the screen sooner and a file looks right without any
