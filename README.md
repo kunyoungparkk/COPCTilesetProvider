@@ -130,6 +130,16 @@ LAS's 16 bits or left 8-bit values in those fields. LAS point format 6 carries
 none, so such a file renders in Cesium's constant dark grey until a style
 gives it a colour — every property above is still there to style on.
 
+Points are sized by Cesium's attenuation, capped at 2 px, with eye-dome
+lighting off. Those are the tileset's own settings, so change them there:
+
+```js
+const shading = provider.tileset.pointCloudShading;
+shading.maximumAttenuation = 4; // larger points up close
+shading.eyeDomeLighting = true; // outlines depth; suits a colour ramp more than RGB
+shading.attenuation = false; // Cesium's default: every point one pixel
+```
+
 Picking resolves to a tile, not a single point: `scene.pick` cannot read one
 point's properties.
 
