@@ -336,6 +336,48 @@ describe('createWorkerHandler carries the vertical unit', () => {
   });
 });
 
+describe('createWorkerHandler takes a later init', () => {
+  // The bundled Worker serves every provider on the page (`WorkerSet` in
+  // pool.ts), so it is sent `init` again when it moves to a file on another
+  // coordinate system, and every encode after that must use the new one.
+  const encodeAfter = async (inits: readonly { definition: string; geoidHeight?: number }[]) => {
+    const { header, pointCount } = await loadNode();
+    const { sent, post } = collector();
+    const handler = createWorkerHandler(post);
+    let id = 1;
+    for (const init of inits) await handler({ kind: 'init', id: id++, ...init });
+    await handler({
+      kind: 'encode',
+      id: id++,
+      compressed: fixture('autzen-node-5-16-3-1.bin').buffer as ArrayBuffer,
+      header,
+      pointCount,
+    });
+    return sent.at(-1);
+  };
+
+  it('encodes with the latest init', async () => {
+    const { definition } = await loadNode();
+    const switched = await encodeAfter([{ definition }, { definition, geoidHeight: -23.333 }]);
+    const direct = await encodeAfter([{ definition, geoidHeight: -23.333 }]);
+
+    if (switched?.kind !== 'done' || direct?.kind !== 'done') {
+      throw new Error(`expected done replies, got ${JSON.stringify([switched, direct])}`);
+    }
+    expect(new Uint8Array(switched.pnts)).toEqual(new Uint8Array(direct.pnts));
+  });
+
+  // A failed init leaves no transform behind, the same as one that came
+  // first: an encode after it would otherwise run on the system the Worker
+  // was moved away from and put every point somewhere else.
+  it('refuses to encode after a later init failed', async () => {
+    const { definition } = await loadNode();
+    const reply = await encodeAfter([{ definition }, { definition: NADGRIDS_DEFINITION }]);
+
+    expect(reply?.kind).toBe('failed');
+  });
+});
+
 describe('against a real node:worker_threads Worker', () => {
   // WASM initialisation in a fresh Worker is not instant: measured directly
   // (`node --import tests/worker-hook.mjs`, this machine, 3 runs) at
