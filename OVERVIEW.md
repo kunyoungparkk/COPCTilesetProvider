@@ -180,11 +180,22 @@ admitted(진행)/deferred(다음 프레임 재시도)/rejected(영구 거부) 3�
   1,775개는 자동이었다면 PROJ가 공표한 정확도 밖으로 어긋났다(Korean 1985 379 m,
   DHDN 160 m, Amersfoort 114 m). v1의 규칙("4326이 아니면 `registerCrs`로 등록")은
   이 실측으로 2.0에서 은퇴했다.
+  - 믿는 근거는 datum 코드 하나다. 수평 노드 자신의 EPSG 코드(`PROJCS`·`GEOGCS`
+    바로 아래의 `AUTHORITY`)는 판정에 쓰지 않는다 — 변환은 코드가 아니라 WKT의 수치로
+    하고, 코드는 거절 에러가 가리킬 정의를 찾게 해 주는 이름이다. 그래서 수평 노드가
+    코드를 적지 않은 파일(ESRI식 이름)도 datum이 목록에 있으면 같은 규칙으로 연다.
+    처음에는 이런 파일을 거절했고, 그 때문에 공개 파일 33개 중 4개(hobu-lidar의
+    autzen.small·medium·large와 nyc, datum 6152 NAD83(HARN)·1116 NAD83(2011))가
+    열리지 않았다. 실측(2026-12-19, proj4 2.23 대 PROJ 9.8.1): 두 파일의 헤더 범위
+    5×5점이 PROJ(EPSG:2994·6347 → 4326)와 최대 1.29 m·0 m, 투영만 보면 2 µm·0이다.
+    EPSG 5,198개 각각에서 자기 코드를 지워도 열리는 것은 코드가 있을 때와 같은
+    3,154개이고 위치 차이는 0 m다 — 거절되던 2,044개 중 열리게 된 것은 없다.
   - 덮어쓰기: `fromUrl(url, { crs })` 옵션. proj4 문자열이나 WKT를 받아 파일의 수평
     선언을 통째로 대신한다. 정확성은 넘긴 쪽 책임. 파일마다 넘기므로 전역 상태가 없다.
   - 거절은 typed error다. 에러는 API의 일부다: 파일에서 추출한 EPSG 코드, 그 코드의
     epsg.io 주소, 복사-실행 가능한 `fromUrl(url, { crs: … })` 호출문을 포함할 것.
-    datum 이동 미상·WKT 판독 불가는 `CrsDefinitionRequiredError`, 코드 추출 실패는
+    datum 이동 미상·WKT 판독 불가는 `CrsDefinitionRequiredError`, 같은 거절인데
+    이름 붙일 코드가 없으면(수평 노드가 코드를 적지 않았거나 수평 노드 자체가 없으면)
     `CrsCodeNotFoundError`(파일 재작성도 함께 안내), VLR에 WKT가 아예 없으면
     `WktNotInVlrsError`. WKT가 없다는 판정은 `crs`가 넘어오지 않았을 때만 거절이다 —
     EVLR 개수로 "WKT가 거기 있을 것"이라 추측하지 않는다. 모든 COPC 파일은

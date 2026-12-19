@@ -17,38 +17,38 @@
  * included, and the horizontal node alone projects Autzen exactly as the
  * hand-written definition it replaced did.
  *
- * Returns `null` when there is no such code; the caller decides what that means.
+ * `code` is `null` when the system names no EPSG code of its own — an
+ * ESRI-style name, say, as autzen.small and nyc in the public hobu-lidar
+ * bucket store theirs. Returns `null` when there is no horizontal system to
+ * read at all; the caller decides what either means.
  */
 export function findHorizontalCrs(
   wkt: string,
-): { code: number; datumCode: number | null; wkt: string } | null {
+): { code: number | null; datumCode: number | null; wkt: string } | null {
   const { found, spans, sawProjected } = scanAuthorities(wkt);
   const datumCode = found.get('DATUM') ?? null;
 
-  // A file that has a projected system has its coordinates in that system, so
-  // its code is the answer whenever it names one.
-  const projected = found.get('PROJCS');
+  // A file that has a projected system has its coordinates in that system,
+  // whether or not it names the system's code.
   const projectedWkt = spans.get('PROJCS');
-  if (projected !== undefined && projectedWkt !== undefined) {
-    return { code: projected, datumCode, wkt: projectedWkt };
+  if (projectedWkt !== undefined) {
+    return { code: found.get('PROJCS') ?? null, datumCode, wkt: projectedWkt };
   }
 
-  // When it names none — an ESRI authority, say — the answer is nothing. The
+  // A projected system whose node never closes is still projected. The
   // geographic system nested inside it describes the datum it was projected
-  // from, not where the points are: returning 4269 for Autzen would hand a
-  // geographic transform an easting of 635577 feet to read as degrees. Null
-  // reaches the caller as a typed error naming what went unresolved.
+  // from, not where the points are: answering with it would hand a geographic
+  // transform Autzen's easting of 635577 feet to read as degrees.
   if (sawProjected) {
     return null;
   }
 
   // With no projected system at all, the geographic one genuinely is horizontal.
-  const geographic = found.get('GEOGCS');
   const geographicWkt = spans.get('GEOGCS');
-  if (geographic === undefined || geographicWkt === undefined) {
+  if (geographicWkt === undefined) {
     return null;
   }
-  return { code: geographic, datumCode, wkt: geographicWkt };
+  return { code: found.get('GEOGCS') ?? null, datumCode, wkt: geographicWkt };
 }
 
 /**
@@ -109,9 +109,9 @@ function scanAuthorities(wkt: string): {
   const spans = new Map<string, string>();
   const open: { keyword: string; start: number; body: number }[] = [];
   let quoted = false;
-  // Tracked separately from `found`, because "the file has a projected system"
-  // and "that system names an EPSG code" are different facts with different
-  // answers — see how findHorizontalCrs resolves the two.
+  // Tracked separately from `spans`, because "the file has a projected system"
+  // and "its node closed" are different facts: one whose node never closes
+  // still rules out the geographic system nested in it (findHorizontalCrs).
   let sawProjected = false;
   let verticalUnit: number | null = null;
 

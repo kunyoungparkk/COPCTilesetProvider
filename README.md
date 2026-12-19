@@ -90,9 +90,12 @@ not be the horizontal one: a file can be in metres across and feet up. Where
 the file states none, with or without `crs`, heights take the horizontal
 system's unit.
 
-A file whose description names no EPSG code is refused the same way, with
-`CrsCodeNotFoundError`, and so is a file that stores no description at all,
-with `WktNotInVlrsError`; `crs` opens both.
+The datum decides, not the system's own EPSG code: the points are placed from
+the description's numbers, and the code is only what an error names. A file
+whose description gives its system no code, as ESRI-style names often do,
+opens by the same rule. When such a file is refused there is no code to name,
+and the error is `CrsCodeNotFoundError`. A file that stores no description at
+all is refused with `WktNotInVlrsError`. `crs` opens both.
 
 ## Your server has to support Range requests
 

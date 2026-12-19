@@ -170,8 +170,9 @@ export interface COPCTilesetProviderOptions {
    * WKT. It refuses where that is not enough to place the points without a
    * guess, and names this option in the error: a datum that needs a shift
    * the file does not state (`CrsDefinitionRequiredError`), a WKT proj4
-   * cannot read (the same error), no readable EPSG code at all
-   * (`CrsCodeNotFoundError`), or no WKT among the file's VLRs
+   * cannot read (the same error), either of those in a system that names no
+   * EPSG code, or no horizontal system at all (`CrsCodeNotFoundError`), or
+   * no WKT among the file's VLRs
    * (`WktNotInVlrsError`). For a datum shift, the definition has to state
    * it — in proj4, a `+towgs84=` term. Its accuracy is the caller's to vouch
    * for; this library applies what it is given.
