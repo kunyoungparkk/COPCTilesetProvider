@@ -10,6 +10,17 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+### Changed
+
+- `fromUrl` starts one Worker before its first request. A Worker used to
+  start when the first tile's bytes arrived, and that tile waited for it; now
+  its start-up runs while the file is being opened. In headless Chromium on
+  SwiftShader, with 40 ms added to each Range request and 12 interleaved runs
+  each, the first point of Autzen reached the screen at a median 1.93 s
+  instead of 2.33 s. `spawnWorker` is therefore called once as `fromUrl`
+  starts rather than on the first tile, and a Worker it returned is
+  terminated if `fromUrl` rejects.
+
 ## [2.2.2] — 2026-12-19
 
 A page whose Content-Security-Policy blocks the default Worker now gets

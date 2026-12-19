@@ -210,6 +210,7 @@ admitted(진행)/deferred(다음 프레임 재시도)/rejected(영구 거부) 3�
 
 ```
 사용자: fromUrl(url) ─ metadata·root hierarchy만 Range로 읽음
+  (첫 요청 전에 Worker 하나를 먼저 띄운다 — 시작 시간이 이 읽기들과 겹치도록)
   → COPC Octree를 합성 3D Tiles JSON으로 변환 (Blob URL, 즉시 revoke)
   → Cesium3DTileset 생성 + codec 설치, scene.primitives에 추가
 
