@@ -13,7 +13,7 @@
       html, body { margin: 0; height: 100%; background: #000; color: #e6e6e6; }
       #globe { position: absolute; inset: 0; }
       #stats {
-        position: absolute; top: 12px; left: 12px; z-index: 10;
+        position: absolute; top: 48px; left: 12px; z-index: 10;
         max-width: min(420px, calc(100vw - 24px));
         padding: 9px 11px; border-radius: 6px;
         background: rgba(13, 13, 15, 0.86); backdrop-filter: blur(6px);
@@ -38,7 +38,7 @@
       #panel input { margin: 0 7px 0 0; vertical-align: -1px; }
       #panel input[type="range"] { width: 96px; vertical-align: middle; }
       #source {
-        position: absolute; right: 12px; bottom: 12px; z-index: 10;
+        position: absolute; top: 12px; left: 12px; z-index: 10;
         padding: 6px 10px; border-radius: 6px;
         background: rgba(13, 13, 15, 0.86); border: 1px solid rgba(255, 255, 255, 0.12);
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -51,8 +51,11 @@
     <div id="stats"></div>
     <!-- Links to this page are shared on their own, in forum posts and lists,
          so a visitor can arrive with no idea what library it shows. Outside
-         #panel on purpose: it has to be there when loading fails too. -->
-    <a id="source" href="https://github.com/kunyoungparkk/COPCTilesetProvider">copc-tileset-provider on GitHub</a>
+         #panel on purpose: it has to be there when loading fails too. Above
+         the counter rather than in a bottom corner: the bottom edge is
+         Cesium's credit bar, and the data and imagery credits there must
+         stay readable on a narrow screen. -->
+    <a id="source" href="https://github.com/kunyoungparkk/COPCTilesetProvider" title="Source on GitHub">copc-tileset-provider</a>
 
     <!-- Hidden until there is a tileset to style. A dead control panel sitting
          over the library's own error message would read as a second failure. -->
