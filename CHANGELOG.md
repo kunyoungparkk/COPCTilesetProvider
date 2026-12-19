@@ -10,6 +10,11 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.3.1] — 2026-12-19
+
+A file whose coordinate system names no EPSG code of its own opens when its
+datum is one the library trusts. No public API changed.
+
 ### Fixed
 
 - A file whose WKT names its horizontal system without an EPSG code of its
@@ -598,7 +603,8 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...v2.2.1
