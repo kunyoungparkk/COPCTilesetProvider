@@ -10,6 +10,14 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.3.0] — 2026-12-19
+
+The first point reaches the screen sooner and a file looks right without any
+set-up: a Worker starts as the file opens and no longer runs the projection
+for every point, points are sized up to 2 px, and a file with no colour is
+coloured by height. No public API changed. Three defaults did, each
+described below with how to get the old behaviour back.
+
 ### Changed
 
 - `fromUrl` starts one Worker before its first request. A Worker used to
@@ -575,7 +583,8 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.2...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.2...v2.3.0
 [2.2.2]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...v2.2.0
