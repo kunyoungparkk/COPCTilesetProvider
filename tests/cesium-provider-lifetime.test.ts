@@ -8,6 +8,7 @@ import * as poolModule from '../src/worker/pool.js';
 import type { WorkerPort } from '../src/worker/pool.js';
 import { fixtureBytes as load, fixtureFetch } from './fixtures.js';
 import { encodeHierarchyPage } from './hierarchy-page.js';
+import { FakePort } from './worker-pool-fixtures.js';
 
 const HEAD = load('autzen-head.bin');
 const VLRS = load('autzen-vlrs.bin');
@@ -20,10 +21,11 @@ const autzenFetch = () =>
     { offset: 81_114_146, bytes: ROOT_HIERARCHY },
   ]).fetch;
 
-/** None of these tests ever admits a decode job, so a call here is a defect. */
-const spawnWorker = (): WorkerPort => {
-  throw new Error('spawnWorker should not be called by any test in this file');
-};
+/**
+ * `fromUrl` starts one Worker as it opens. None of these tests admits a decode
+ * job, so the port is never posted a task and an inert one is enough.
+ */
+const spawnWorker = (): WorkerPort => new FakePort();
 
 /**
  * A distinct file URL per describe block, so the per-origin request budget

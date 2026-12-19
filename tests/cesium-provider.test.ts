@@ -2,7 +2,11 @@ import { Las } from 'copc';
 import { Cesium3DTileset, Rectangle } from 'cesium';
 import type { Resource } from 'cesium';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COPCTilesetProvider, validateTokenBase } from '../src/cesium-runtime/provider.js';
+import {
+  COPCTilesetProvider,
+  startWorkerEarly,
+  validateTokenBase,
+} from '../src/cesium-runtime/provider.js';
 import { ScheduledRangeResource } from '../src/cesium-runtime/resource.js';
 import { counterForOrigin } from '../src/budget/host-registry.js';
 import { resolveCrsDefinition } from '../src/crs/index.js';
@@ -13,6 +17,7 @@ import type { WorkerPort } from '../src/worker/pool.js';
 import { autzenWkt } from './autzen-wkt.js';
 import { KOREAN_1985_MODIFIED_CENTRAL_BELT } from './epsg-wkt.js';
 import { FILE_URL, fixtureBytes, fixtureFetch, TOTAL_BYTES } from './fixtures.js';
+import { FakePort, fakeSpawner } from './worker-pool-fixtures.js';
 
 const load = fixtureBytes;
 
@@ -107,10 +112,11 @@ const autzenFetchWithRootChunk = () =>
     { offset: ROOT_CHUNK.offset, bytes: new Uint8Array(ROOT_CHUNK.length) },
   ]);
 
-/** None of these tests ever admits a decode job, so a call here is a defect. */
-const spawnWorker = (): WorkerPort => {
-  throw new Error('spawnWorker should not be called by any test in this file');
-};
+/**
+ * `fromUrl` starts one Worker as it opens. None of these tests admits a decode
+ * job, so the port is never posted a task and an inert one is enough.
+ */
+const spawnWorker = (): WorkerPort => new FakePort();
 
 /** A tile's content resource, reached the way `Cesium3DTile.js:278` sets it. */
 function contentResourceOf(tile: unknown): unknown {
@@ -207,18 +213,20 @@ describe('COPCTilesetProvider.fromUrl', () => {
 
   it('refuses a relative url before issuing a single request', async () => {
     const { fetch, ranges } = autzenFetch();
+    const { spawn, ports } = fakeSpawner();
 
     // Measured before this check existed: all three bootstrap requests
     // succeeded and the call then died in `ScheduledRangeResource`'s
     // constructor with `TypeError: Invalid URL` — a message naming no file,
     // and in a browser carrying no `code` to branch on (Decision 6).
     await expect(
-      COPCTilesetProvider.fromUrl('/data/autzen.copc.laz', { spawnWorker, fetch }),
+      COPCTilesetProvider.fromUrl('/data/autzen.copc.laz', { spawnWorker: spawn, fetch }),
     ).rejects.toMatchObject({ code: 'invalid-source-url', url: '/data/autzen.copc.laz' });
 
     // The point of checking at the entry rather than where the origin is
     // first needed: the failure costs nothing.
     expect(ranges).toEqual([]);
+    expect(ports).toEqual([]);
 
     // The url appears twice — named as the input, and again inside a call the
     // caller can paste as-is.
@@ -238,6 +246,103 @@ describe('COPCTilesetProvider.fromUrl', () => {
     const otherUri = (contentResourceOf(other.tileset.root) as { url: string }).url;
 
     expect(oneUri).not.toBe(otherUri);
+  });
+
+  it('starts one Worker before the first request', async () => {
+    const { fetch, ranges } = autzenFetch();
+    const { spawn } = fakeSpawner();
+    const requestsWhenSpawned: number[] = [];
+
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker: () => {
+        requestsWhenSpawned.push(ranges.length);
+        return spawn();
+      },
+      fetch,
+    });
+
+    // Starting a Worker is work the browser does on its own, so it can run
+    // while this call waits on its three reads. Started any later — once the
+    // file is open, or when the first tile's bytes arrive — it runs
+    // alongside the first frames instead, and that tile waits for it.
+    expect(requestsWhenSpawned).toEqual([0]);
+
+    provider.destroy();
+  });
+
+  it('hands that Worker to the pool once the file is open, rather than starting a second', async () => {
+    const { spawn, ports } = fakeSpawner();
+
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker: spawn,
+      fetch: autzenFetch().fetch,
+    });
+
+    // One, not the pool: the rest still spawn on demand.
+    expect(ports).toHaveLength(1);
+    expect(ports[0]?.posted.map((message) => message.kind)).toEqual(['init']);
+
+    provider.destroy();
+    expect(ports[0]?.terminated).toBe(true);
+  });
+
+  it('terminates that Worker when the file does not open', async () => {
+    const { spawn, ports } = fakeSpawner();
+
+    await expect(
+      COPCTilesetProvider.fromUrl(FILE_URL, {
+        spawnWorker: spawn,
+        fetch: autzenFetchWithWkt(KOREAN_1985_MODIFIED_CENTRAL_BELT).fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'crs-definition-required' });
+
+    // No provider came back, so nothing else could ever stop it.
+    expect(ports.map((port) => port.terminated)).toEqual([true]);
+    expect(ports[0]?.posted).toEqual([]);
+  });
+
+  it('starts a fresh Worker when the first one failed before the file opened', async () => {
+    const { spawn, ports } = fakeSpawner();
+    const { fetch } = autzenFetch();
+    let failed = false;
+
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker: spawn,
+      // The Worker fails while the first read is in flight — when a browser
+      // that refuses its script says so.
+      fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+        if (!failed) {
+          failed = true;
+          ports[0]?.raiseError(new Error('the Worker failed to start'));
+        }
+        return fetch(input, init);
+      }) as typeof globalThis.fetch,
+    });
+
+    // The pool was not listening yet, so it must not be handed a port that
+    // will never answer `init`: a tile given to it would wait forever.
+    expect(ports).toHaveLength(2);
+    expect(ports[0]?.terminated).toBe(true);
+    expect(ports[0]?.posted).toEqual([]);
+    expect(ports[1]?.posted.map((message) => message.kind)).toEqual(['init']);
+
+    provider.destroy();
+  });
+
+  it('still opens when that Worker cannot be made', async () => {
+    // Nothing is waiting on it yet, so there is no tile to fail; the first
+    // decode job spawns again and reports the failure where it has always
+    // been reported. Running from source takes this path on every `fromUrl`
+    // without a `spawnWorker`: no Worker is bundled.
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker: () => {
+        throw new Error('no Worker here');
+      },
+      fetch: autzenFetch().fetch,
+    });
+
+    expect(provider.tileset).toBeInstanceOf(Cesium3DTileset);
+    provider.destroy();
   });
 
   it('reaches the tileset through a ScheduledRangeResource, not a plain one', async () => {
@@ -471,6 +576,24 @@ describe('COPCTilesetProvider.fromUrl', () => {
     }
   });
 
+  it('sizes points by attenuation, capped at 2 px, with eye-dome lighting off', async () => {
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker,
+      fetch: autzenFetch().fetch,
+    });
+
+    // Read off the tileset rather than the options handed to Cesium: these
+    // are the fields a caller changes to get a different look.
+    const shading = provider.tileset.pointCloudShading;
+    expect(shading.attenuation).toBe(true);
+    expect(shading.maximumAttenuation).toBe(2);
+    // Cesium's own default is `true`, and it takes effect the moment
+    // attenuation is on.
+    expect(shading.eyeDomeLighting).toBe(false);
+
+    provider.destroy();
+  });
+
   it("computes extent from the header's measured min/max, not the octree cube", async () => {
     const { fetch } = autzenFetch();
 
@@ -526,6 +649,32 @@ describe('COPCTilesetProvider.fromUrl', () => {
     });
 
     expect(provider.tileset.maximumScreenSpaceError).toBe(4);
+  });
+});
+
+describe('startWorkerEarly', () => {
+  it('hands its port over once', () => {
+    const { spawn, ports } = fakeSpawner();
+    const early = startWorkerEarly(spawn);
+
+    expect(early.take()).toBe(ports[0]);
+    // The pool asks for a port each time it adds a Worker. Handed the same
+    // one again, it would run two slots on one Worker.
+    expect(early.take()).toBeUndefined();
+    expect(ports).toHaveLength(1);
+  });
+
+  it('leaves a port it handed over alone', () => {
+    const { spawn, ports } = fakeSpawner();
+    const early = startWorkerEarly(spawn);
+    early.take();
+
+    // Both are the pool's business now: it hears the same error and decides
+    // what becomes of the port and the task on it.
+    ports[0]?.raiseError(new Error('crashed mid-task'));
+    early.discard();
+
+    expect(ports[0]?.terminated).toBe(false);
   });
 });
 
@@ -616,9 +765,7 @@ describe('what the registry numbers measure', () => {
   it('counts the registry live, and a page expansion moves both numbers', async () => {
     const { page, key } = rootWithPagePointer();
     const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
-      spawnWorker: () => {
-        throw new Error('no point tile is decoded by this test');
-      },
+      spawnWorker,
       fetch: fixtureFetch([
         { offset: 0, bytes: HEAD },
         { offset: 375, bytes: VLRS },
@@ -674,25 +821,25 @@ describe('fromUrl and the caller signal', () => {
   it('lets the caller abort the reads fromUrl makes', async () => {
     const controller = new AbortController();
     controller.abort();
+    const { spawn, ports } = fakeSpawner();
 
     await expect(
       COPCTilesetProvider.fromUrl(FILE_URL, {
-        spawnWorker: () => {
-          throw new Error('no Worker is spawned by an aborted load');
-        },
+        spawnWorker: spawn,
         fetch: autzenFetch().fetch,
         signal: controller.signal,
       }),
     ).rejects.toThrow();
+
+    // The Worker started ahead of those reads goes with them.
+    expect(ports.map((port) => port.terminated)).toEqual([true]);
   });
 
   it('loads normally when no signal is given', async () => {
     // Without this the assertion above would pass on a `fromUrl` that always
     // rejected.
     const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
-      spawnWorker: () => {
-        throw new Error('no Worker is spawned by this test');
-      },
+      spawnWorker,
       fetch: autzenFetch().fetch,
     });
     provider.destroy();

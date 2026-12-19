@@ -63,6 +63,61 @@ describe('createWorkerPool', () => {
     expect(ports.length).toBe(1);
   });
 
+  it('warm() starts one port ahead of the first encode, and that encode takes it without another spawn', () => {
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    pool.warm();
+    expect(ports.length).toBe(1);
+    const warmed = ports[0];
+    if (warmed === undefined) throw new Error('expected a port to have been spawned');
+    expect(warmed.posted.map((message) => message.kind)).toEqual(['init']);
+    // Nothing was admitted: a warm port holds no decode lease.
+    expect(budget.stats().decode.inUse).toBe(0);
+    readyAll(ports);
+
+    pool.encode(request());
+    expect(ports.length).toBe(1);
+    expect(encodeMessages(warmed)).toHaveLength(1);
+  });
+
+  it('warm() adds no port to a pool that already has one', () => {
+    const { spawn, ports } = fakeSpawner();
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({ spawn, definition: DEFINITION, budget, size: 4 });
+
+    pool.encode(request());
+    expect(ports.length).toBe(1);
+    pool.warm();
+    pool.warm();
+    expect(ports.length).toBe(1);
+  });
+
+  it('warm() does not throw when the port cannot be made, and the next encode tries again', () => {
+    const { spawn, ports } = fakeSpawner();
+    let refuse = true;
+    const budget = createBudget({ decodeJobs: 4 });
+    const pool = createWorkerPool({
+      spawn: () => {
+        if (refuse) throw new Error('no Worker here');
+        return spawn();
+      },
+      definition: DEFINITION,
+      budget,
+      size: 4,
+    });
+
+    // `fromUrl` calls this with nobody waiting on the result, so a failure
+    // has no task to fail and must not become `fromUrl`'s own rejection.
+    expect(() => pool.warm()).not.toThrow();
+    expect(ports.length).toBe(0);
+
+    refuse = false;
+    pool.encode(request());
+    expect(ports.length).toBe(1);
+  });
+
   it('never posts more encode messages than the pool size, however many tasks are admitted', () => {
     const { spawn, ports } = fakeSpawner();
     const budget = createBudget({ decodeJobs: 8 });

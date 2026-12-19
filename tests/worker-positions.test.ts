@@ -1,3 +1,4 @@
+import type { View } from 'copc';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readFileHeader } from '../src/copc/header.js';
 import { readHierarchyPage } from '../src/copc/hierarchy.js';
@@ -65,12 +66,10 @@ describe('toRelativePositions', () => {
 
     const realTransform = createTransformFromDefinition(resolveCrsDefinition(await autzenWkt()));
 
-    // A counting wrapper around toEcef: `toRelativePositions`'s doc comment
-    // claims toEcef runs exactly once per point (the whole point of the
-    // two-pass, one-buffer design), and nothing else here would notice a
-    // regression that quietly called it a second time per point — every
-    // other assertion below only inspects rtcCenter and positions, both of
-    // which a doubled call could still get right.
+    // A counting wrapper around toEcef: every other assertion below only
+    // inspects rtcCenter and positions, and those come out the same whether
+    // the transform was asked for each point or only for the few positions a
+    // fit is drawn through.
     toEcefCalls = 0;
     const countingTransform: CrsTransform = {
       toWgs84: realTransform.toWgs84,
@@ -106,9 +105,12 @@ describe('toRelativePositions', () => {
     }
   });
 
-  it('shapes positions to one XYZ triplet per point and calls toEcef exactly once per point', () => {
+  it('shapes positions to one XYZ triplet per point', () => {
     expect(positions.length).toBe(pointCount * 3);
-    expect(toEcefCalls).toBe(pointCount);
+  });
+
+  it('asks the transform for fewer positions than the chunk has points', () => {
+    expect(toEcefCalls).toBeLessThan(pointCount);
   });
 
   it('property 1: reproduces the transformed ECEF within float32 resolution, worst case over all points', () => {
@@ -211,5 +213,109 @@ describe('toRelativePositions', () => {
     expect(positions[0]).toBeCloseTo(3.717_665_195_465_088, 5);
     expect(positions[1]).toBeCloseTo(-2.379_110_097_885_132, 5);
     expect(positions[2]).toBeCloseTo(-1.512_000_679_969_787_6, 5);
+  });
+});
+
+describe('toRelativePositions, by how wide the chunk is', () => {
+  // Autzen's own system (EPSG:2992), in international feet.
+  const OREGON = '+proj=lcc +lat_0=41.75 +lon_0=-120.5 +lat_1=43 +lat_2=45.5 ' +
+    '+x_0=399999.9999984 +y_0=0 +datum=NAD83 +units=ft +no_defs';
+  const FOOT = 0.3048;
+  const transform = createTransformFromDefinition(OREGON);
+
+  /** `count` points scattered over a square this many metres across at Autzen, 300 to 1,800 ft up. */
+  function scattered(count: number, metresAcross: number): [number, number, number][] {
+    // A fixed sequence, so a failure names the same point every run.
+    let state = 20_261_219;
+    const next = (): number => {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      return state / 2 ** 32;
+    };
+    const feetAcross = metresAcross / FOOT;
+    return Array.from({ length: count }, () => [
+      637_290 + (next() - 0.5) * feetAcross,
+      851_210 + (next() - 0.5) * feetAcross,
+      300 + next() * 1500,
+    ]);
+  }
+
+  function viewOf(points: readonly (readonly [number, number, number])[]): View {
+    const column: Record<string, 0 | 1 | 2> = { X: 0, Y: 1, Z: 2 };
+    return {
+      pointCount: points.length,
+      dimensions: {},
+      getter: (name: string) => {
+        const at = column[name];
+        if (at === undefined) throw new Error(`No extractor for dimension: ${name}`);
+        return (index: number) => points[index]?.[at] ?? NaN;
+      },
+    };
+  }
+
+  /** Runs the stage and reports how many positions it asked the transform for. */
+  function place(points: readonly (readonly [number, number, number])[]) {
+    let asked = 0;
+    const counting: CrsTransform = {
+      toWgs84: transform.toWgs84,
+      toEcef(x, y, z) {
+        asked++;
+        return transform.toEcef(x, y, z);
+      },
+    };
+    return { ...toRelativePositions(viewOf(points), counting), asked: () => asked };
+  }
+
+  /** The furthest any placed point is from where the transform itself puts it, in metres. */
+  function furthestFromTransform(
+    points: readonly (readonly [number, number, number])[],
+    placed: { rtcCenter: [number, number, number]; positions: Float32Array },
+  ): number {
+    let furthest = 0;
+    points.forEach(([x, y, z], i) => {
+      const exact = transform.toEcef(x, y, z);
+      const metres = Math.hypot(
+        placed.rtcCenter[0] + (placed.positions[i * 3] ?? NaN) - exact[0],
+        placed.rtcCenter[1] + (placed.positions[i * 3 + 1] ?? NaN) - exact[1],
+        placed.rtcCenter[2] + (placed.positions[i * 3 + 2] ?? NaN) - exact[2],
+      );
+      if (!(metres <= furthest)) furthest = metres;
+    });
+    return furthest;
+  }
+
+  it('asks the transform for the same few positions however many points a chunk holds', () => {
+    const few = place(scattered(100, 800));
+    const many = place(scattered(10_000, 800));
+
+    expect(many.asked()).toBe(few.asked());
+    expect(few.asked()).toBeLessThan(100);
+  });
+
+  it('puts the points of an 800 m chunk within a tenth of a millimetre of the transform', () => {
+    const points = scattered(10_000, 800);
+
+    expect(furthestFromTransform(points, place(points))).toBeLessThan(1e-4);
+  });
+
+  it('takes the extent of the chunk from all of its points, whichever comes first', () => {
+    const points = scattered(2000, 800);
+    const lowest: [number, number, number] = [637_290 - 400 / FOOT, 851_210 - 400 / FOOT, 300];
+    const highest: [number, number, number] = [637_290 + 400 / FOOT, 851_210 + 400 / FOOT, 1800];
+
+    const lowestFirst = [lowest, ...points];
+    const highestFirst = [highest, ...points];
+    expect(furthestFromTransform(lowestFirst, place(lowestFirst))).toBeLessThan(1e-4);
+    expect(furthestFromTransform(highestFirst, place(highestFirst))).toBeLessThan(1e-4);
+  });
+
+  it('asks the transform for every point of a chunk too wide to fit', () => {
+    const points = scattered(500, 30_000);
+    const placed = place(points);
+
+    expect(placed.asked()).toBeGreaterThanOrEqual(500);
+    // What float32 offsets cost at this width (15 km of offset, 2**-24 of it
+    // per axis) and nothing more: a fit across 30 km would be out by
+    // centimetres.
+    expect(furthestFromTransform(points, placed)).toBeLessThan(15_000 * 2 ** -24 * Math.sqrt(3));
   });
 });

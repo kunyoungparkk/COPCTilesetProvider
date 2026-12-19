@@ -1,5 +1,7 @@
 import type { View } from 'copc';
 import type { CrsTransform } from '../crs/worker.js';
+import { fitEcef } from './ecef-fit.js';
+import type { EcefFit, FileBox } from './ecef-fit.js';
 
 /**
  * The positions Decision 6 asks the pipeline to encode: an ECEF tile origin
@@ -23,11 +25,13 @@ export interface RelativePositions {
  * need not contain any point near its centre) and not any single point (which
  * is a corner of what needs minimising, not its middle).
  *
- * Two passes over one in-memory buffer, per the task: `toEcef` runs once per
- * point in the first pass, which also tracks the box, because the origin
- * cannot be known until every point has been seen; the second pass reuses
- * those same transformed values to write the relatives; `toEcef` is not
- * called again.
+ * Three passes over one in-memory buffer. The first reads the file's
+ * coordinates into it and finds their box, because `fitEcef` needs the
+ * extent of the chunk before any point can be placed. The second replaces
+ * each point with its ECEF position — through the fit where there is one,
+ * through `toEcef` itself where there is not (`ecef-fit.ts` says when) — and
+ * finds the ECEF box, because the origin cannot be known until every point
+ * has been placed. The third writes the offsets from that origin.
  */
 export function toRelativePositions(view: View, transform: CrsTransform): RelativePositions {
   const getX = view.getter('X');
@@ -35,9 +39,41 @@ export function toRelativePositions(view: View, transform: CrsTransform): Relati
   const getZ = view.getter('Z');
   const count = view.pointCount;
 
-  // Interleaved XYZ, so the second pass below reads back exactly what the
-  // first pass computed instead of calling toEcef a second time per point.
-  const ecef = new Float64Array(count * 3);
+  // Interleaved XYZ: file coordinates after the first pass, ECEF after the
+  // second.
+  const xyz = new Float64Array(count * 3);
+
+  const box: FileBox = {
+    minX: Infinity,
+    maxX: -Infinity,
+    minY: Infinity,
+    maxY: -Infinity,
+    minZ: Infinity,
+    maxZ: -Infinity,
+  };
+  for (let i = 0; i < count; i++) {
+    const x = getX(i);
+    const y = getY(i);
+    const z = getZ(i);
+    xyz[i * 3] = x;
+    xyz[i * 3 + 1] = y;
+    xyz[i * 3 + 2] = z;
+    if (x < box.minX) box.minX = x;
+    if (x > box.maxX) box.maxX = x;
+    if (y < box.minY) box.minY = y;
+    if (y > box.maxY) box.maxY = y;
+    if (z < box.minZ) box.minZ = z;
+    if (z > box.maxZ) box.maxZ = z;
+  }
+
+  const place: EcefFit =
+    fitEcef(transform, box) ??
+    ((x, y, z, out, at) => {
+      const position = transform.toEcef(x, y, z);
+      out[at] = position[0];
+      out[at + 1] = position[1];
+      out[at + 2] = position[2];
+    });
 
   let minX = Infinity;
   let minY = Infinity;
@@ -47,10 +83,11 @@ export function toRelativePositions(view: View, transform: CrsTransform): Relati
   let maxZ = -Infinity;
 
   for (let i = 0; i < count; i++) {
-    const [x, y, z] = transform.toEcef(getX(i), getY(i), getZ(i));
-    ecef[i * 3] = x;
-    ecef[i * 3 + 1] = y;
-    ecef[i * 3 + 2] = z;
+    // The three reads happen before `place` writes over them.
+    place(xyz[i * 3] ?? 0, xyz[i * 3 + 1] ?? 0, xyz[i * 3 + 2] ?? 0, xyz, i * 3);
+    const x = xyz[i * 3] ?? 0;
+    const y = xyz[i * 3 + 1] ?? 0;
+    const z = xyz[i * 3 + 2] ?? 0;
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
@@ -74,9 +111,9 @@ export function toRelativePositions(view: View, transform: CrsTransform): Relati
 
   const positions = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
-    positions[i * 3] = (ecef[i * 3] ?? 0) - rtcCenter[0];
-    positions[i * 3 + 1] = (ecef[i * 3 + 1] ?? 0) - rtcCenter[1];
-    positions[i * 3 + 2] = (ecef[i * 3 + 2] ?? 0) - rtcCenter[2];
+    positions[i * 3] = (xyz[i * 3] ?? 0) - rtcCenter[0];
+    positions[i * 3 + 1] = (xyz[i * 3 + 1] ?? 0) - rtcCenter[1];
+    positions[i * 3 + 2] = (xyz[i * 3 + 2] ?? 0) - rtcCenter[2];
   }
 
   return { rtcCenter, positions };

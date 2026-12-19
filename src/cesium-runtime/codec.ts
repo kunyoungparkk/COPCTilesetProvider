@@ -1,10 +1,11 @@
-import type { Resource } from 'cesium';
+import type { Cesium3DTileStyle, Resource } from 'cesium';
 import { parseHierarchyPage } from '../copc/index.js';
 import { UnknownTileRequestError } from '../errors/index.js';
 import type { TileEntry, TilesetContext } from '../tileset/index.js';
 import { buildTileset } from '../tileset/index.js';
 import type { DecodeHeader } from '../worker/index.js';
 import type { WorkerPool } from '../worker/pool.js';
+import { elevationStyleIfColourless } from './elevation-style.js';
 
 /**
  * The two tile flags `Cesium3DTile.makeContent` leaves to the codec.
@@ -18,6 +19,14 @@ import type { WorkerPool } from '../worker/pool.js';
 export interface CesiumTileFlags {
   hasRenderableContent: boolean;
   hasTilesetContent: boolean;
+}
+
+/**
+ * The one field of the `Cesium3DTileset` this module reads or writes; the
+ * tileset is otherwise only passed on to Cesium's own content factories.
+ */
+interface CesiumTilesetStyle {
+  style: Cesium3DTileStyle | undefined;
 }
 
 /**
@@ -154,6 +163,9 @@ export function createContentFactoryLoader(
  */
 export function createCodec(context: CodecContext): RuntimeContentCodec {
   const loadContentFactories = createContentFactoryLoader();
+  // Whether the root tile has been looked at for colour. Once, not each time
+  // Cesium reloads it: a caller who cleared the style it led to meant that.
+  let colourDecided = false;
 
   return {
     contentType: 'copc',
@@ -191,6 +203,18 @@ export function createCodec(context: CodecContext): RuntimeContentCodec {
         // !hasEmptyContent`). The hierarchy branch below is the one that
         // actually changes Cesium's default.
         tile.hasRenderableContent = true;
+
+        // A file with no colour of its own gets a height ramp, unless the
+        // caller has set a style. The root tile decides, because it is the
+        // one tile that samples the whole file (`elevationStyleIfColourless`).
+        if (!colourDecided && entry.key.depth === 0) {
+          colourDecided = true;
+          const styled = tileset as CesiumTilesetStyle;
+          if (styled.style === undefined) {
+            const style = elevationStyleIfColourless(pnts);
+            if (style !== undefined) styled.style = style;
+          }
+        }
         return Model3DTileContent.fromPnts(tileset, tile, resource, pnts, 0);
       }
 

@@ -16,6 +16,10 @@ them.
 - `positions.ts` — `toRelativePositions` transforms the view to ECEF and
   re-centres it on the tile's own bounding-box midpoint, for float32
   precision.
+- `ecef-fit.ts` — `fitEcef`, what `toRelativePositions` places a chunk's
+  points with instead of running the projection for each: a polynomial drawn
+  through the transform's own answers at a few positions across the chunk,
+  used only where it lands within a tenth of a millimetre of the transform.
 - `pnts.ts` — `encodePnts` writes the 3D Tiles 1.0 PNTS bytes, batch table
   included.
 - `pipeline.ts` — `encodeNode`, the pipeline's single entry point, composing
@@ -35,7 +39,8 @@ them.
 
 **Main-thread realm** — `pool.ts`: `createWorkerPool`, `WorkerPool`,
 `EncodeVerdict`, `EncodeRequest`, `WorkerPoolOptions`, `DEFAULT_POOL_SIZE`.
-Admits work against a `Budget` lease, spawns `WorkerPort`s lazily, dispatches
+Admits work against a `Budget` lease, spawns `WorkerPort`s lazily — `warm()`
+starts the first one ahead of the work — dispatches
 admitted tasks to whichever port is free and ready, and settles each task's
 promise exactly once no matter which terminal path gets there first: success,
 a `failed` reply, either cancellation shape (never posted vs. already

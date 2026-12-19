@@ -10,6 +10,62 @@ minors could carry behaviour changes, as 0.2.0 did.
 
 ## [Unreleased]
 
+## [2.3.0] — 2026-12-19
+
+The first point reaches the screen sooner and a file looks right without any
+set-up: a Worker starts as the file opens and no longer runs the projection
+for every point, points are sized up to 2 px, and a file with no colour is
+coloured by height. No public API changed. Three defaults did, each
+described below with how to get the old behaviour back.
+
+### Changed
+
+- `fromUrl` starts one Worker before its first request. A Worker used to
+  start when the first tile's bytes arrived, and that tile waited for it; now
+  its start-up runs while the file is being opened. In headless Chromium on
+  SwiftShader, with 40 ms added to each Range request and 12 interleaved runs
+  each, the first point of Autzen reached the screen at a median 1.93 s
+  instead of 2.33 s. `spawnWorker` is therefore called once as `fromUrl`
+  starts rather than on the first tile, and a Worker it returned is
+  terminated if `fromUrl` rejects.
+- Points are sized by Cesium's attenuation, capped at 2 px, instead of drawn
+  as one pixel each; the globe no longer shows through between them up
+  close. On Autzen from 350 m, in headless Chromium at 1280×720, the pixels
+  no point covers went from 14.7% to 7.4%. Eye-dome lighting, which Cesium
+  turns on together with attenuation, is set off: code that only set
+  `pointCloudShading.attenuation = true` and relied on that now has to set
+  `eyeDomeLighting = true` as well. All three are fields of
+  `provider.tileset.pointCloudShading`, and
+  `provider.tileset.pointCloudShading.attenuation = false` restores the
+  one-pixel look.
+- A file with no colour of its own is coloured by height. LAS point format 6
+  has no colour fields and rendered in Cesium's constant dark grey; a file
+  whose colour fields are all zero rendered black. Of 33 public files
+  surveyed, 12 are the first kind and 4 the second. When the root tile
+  arrives and shows the file has no colour, `provider.tileset.style` is now
+  set to a height ramp, blue to red, spanning the 1st to 99th percentile of
+  that tile's heights. It is set once and only if no style is set by then;
+  a style of your own replaces it, and `provider.tileset.style = undefined`
+  afterwards restores the bare points. The ramp is computed in the shader in
+  single precision, so it moves in steps of about half a metre.
+- The Worker no longer runs the projection for every point. For each chunk
+  it asks the transform for 22 positions, draws a polynomial through them and
+  places the chunk's points with that. A chunk where the polynomial would be
+  more than 0.1 mm from the projection — in practice one more than a few
+  kilometres wide — is transformed point by point as before. On 1.23 M
+  points of Autzen in Node 24, the Worker's time per point went from 1.45 µs
+  to 1.05 µs, and of the file's 10.65 M points the furthest from where the
+  projection puts it is 1.2 µm away. In headless Chromium on SwiftShader,
+  over 20 interleaved runs each, the first point reached the screen at a
+  median 1.62 s instead of 1.94 s; the time to finish a view did not change
+  there, and neither did the rendered image.
+
+## [2.2.2] — 2026-12-19
+
+A page whose Content-Security-Policy blocks the default Worker now gets
+failed tiles with a reason instead of tiles that never load. No public API
+changed.
+
 ### Fixed
 
 - Under a Content-Security-Policy whose `worker-src` forbids `blob:`, tiles
@@ -527,7 +583,9 @@ COPC file into CesiumJS with no pre-tiling step: verified HTTP Range reads,
 LAZ decode and coordinate transform in a Worker pool, and a synthetic 3D Tiles
 document that hands traversal, caching, styling and picking to Cesium itself.
 
-[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.1...HEAD
+[Unreleased]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.2...v2.3.0
+[2.2.2]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.1...v2.2.2
 [2.2.1]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.2.0...v2.2.1
 [2.2.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/kunyoungparkk/COPCTilesetProvider/compare/v2.0.0...v2.1.0
