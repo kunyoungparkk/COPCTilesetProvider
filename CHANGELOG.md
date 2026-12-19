@@ -40,6 +40,17 @@ minors could carry behaviour changes, as 0.2.0 did.
   a style of your own replaces it, and `provider.tileset.style = undefined`
   afterwards restores the bare points. The ramp is computed in the shader in
   single precision, so it moves in steps of about half a metre.
+- The Worker no longer runs the projection for every point. For each chunk
+  it asks the transform for 22 positions, draws a polynomial through them and
+  places the chunk's points with that. A chunk where the polynomial would be
+  more than 0.1 mm from the projection — in practice one more than a few
+  kilometres wide — is transformed point by point as before. On 1.23 M
+  points of Autzen in Node 24, the Worker's time per point went from 1.45 µs
+  to 1.05 µs, and of the file's 10.65 M points the furthest from where the
+  projection puts it is 1.2 µm away. In headless Chromium on SwiftShader,
+  over 20 interleaved runs each, the first point reached the screen at a
+  median 1.62 s instead of 1.94 s; the time to finish a view did not change
+  there, and neither did the rendered image.
 
 ## [2.2.2] — 2026-12-19
 
