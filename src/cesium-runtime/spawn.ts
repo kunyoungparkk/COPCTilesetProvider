@@ -1,5 +1,7 @@
 import workerSource from 'virtual:worker-source';
 import { WorkerBundleMissingError } from '../errors/index.js';
+import { createWorkerSet } from '../worker/pool.js';
+import type { WorkerSet } from '../worker/pool.js';
 import type { FromWorker, ToWorker, WorkerPort } from '../worker/protocol.js';
 
 const WORKER_DID_NOT_START =
@@ -55,4 +57,21 @@ export function spawnBundledWorker(): WorkerPort {
     // the URL has done its job either way.
     URL.revokeObjectURL(url);
   }
+}
+
+let bundled: WorkerSet | undefined;
+
+/**
+ * The Workers every provider on the page that uses the bundled Worker draws
+ * on, made on first use.
+ *
+ * One set per page rather than per provider: each Worker holds its own
+ * laz-perf instance and costs about 18 MB, and providers on different files
+ * can share one by sending it `init` again (`WorkerSet`). A `spawnWorker`
+ * caller's Worker is not shared — whether it takes a second `init`, or
+ * holds something of that caller's own, is not this library's to know.
+ */
+export function bundledWorkers(): WorkerSet {
+  bundled ??= createWorkerSet(spawnBundledWorker);
+  return bundled;
 }

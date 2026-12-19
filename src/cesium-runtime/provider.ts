@@ -16,13 +16,13 @@ import { createCoalescingReader, createRangeReader } from '../range/index.js';
 import type { RangeReader, RangeStats } from '../range/index.js';
 import { buildTileset, measureRootGeometricError } from '../tileset/index.js';
 import type { TileEntry, TilesetContext } from '../tileset/index.js';
-import { createWorkerPool, DEFAULT_POOL_SIZE } from '../worker/pool.js';
-import type { WorkerPool, WorkerPort } from '../worker/pool.js';
+import { createWorkerPool, createWorkerSet, DEFAULT_POOL_SIZE } from '../worker/pool.js';
+import type { WorkerPool, WorkerPort, WorkerSet } from '../worker/pool.js';
 import { createCodec } from './codec.js';
 import type { CodecContext } from './codec.js';
 import { ScheduledRangeResource } from './resource.js';
 import type { InterceptContext } from './resource.js';
-import { spawnBundledWorker } from './spawn.js';
+import { bundledWorkers } from './spawn.js';
 
 /** OVERVIEW §7's default. Cesium's own knob, passed straight through. */
 const DEFAULT_MAXIMUM_SCREEN_SPACE_ERROR = 16;
@@ -461,26 +461,30 @@ export class COPCTilesetProvider {
     // the processor too, and a 10-run comparison of the three gave 2.50 s
     // left to the pool, 2.37 s once the file is open and 2.04 s here. Only
     // one Worker: the rest of the pool still spawns as the work for it
-    // arrives.
-    const spawnWorker = options.spawnWorker ?? spawnBundledWorker;
-    const early = startWorkerEarly(spawnWorker);
+    // arrives. None at all when the page's shared Workers are already
+    // running — another provider started them.
+    const workers =
+      options.spawnWorker === undefined ? bundledWorkers() : createWorkerSet(options.spawnWorker);
+    const early = workers.hasWorkers() ? undefined : startWorkerEarly(workers.spawn);
     try {
-      return await COPCTilesetProvider.#open(url, options, () => early.take() ?? spawnWorker());
+      return await COPCTilesetProvider.#open(url, options, workers, early?.take);
     } catch (thrown) {
       // No provider is returned to destroy it.
-      early.discard();
+      early?.discard();
       throw thrown;
     }
   }
 
   /**
-   * `fromUrl` past its entry checks. `spawn` is what the Worker pool calls for
-   * each Worker it needs.
+   * `fromUrl` past its entry checks. `workers` is the set the Worker pool
+   * draws on, and `takeEarly` hands over the Worker `fromUrl` started, if it
+   * did.
    */
   static async #open(
     url: string,
     options: COPCTilesetProviderOptions,
-    spawn: () => WorkerPort,
+    workers: WorkerSet,
+    takeEarly: (() => WorkerPort | undefined) | undefined,
   ): Promise<COPCTilesetProvider> {
     // A conditional spread rather than `{ fetch: options.fetch }`:
     // `exactOptionalPropertyTypes` treats an explicit `undefined` as a
@@ -591,7 +595,7 @@ export class COPCTilesetProvider {
     // above had thrown, a pool built any earlier would be unreachable and
     // undestroyable, since no provider is ever returned to hold it.
     const workerPool = createWorkerPool({
-      spawn,
+      workers,
       definition,
       // Conditional spread for the same `exactOptionalPropertyTypes` reason as
       // the `fetch` one above.
@@ -623,10 +627,10 @@ export class COPCTilesetProvider {
       hierarchyPagesExpanded,
       blobUrl,
     });
-    // The pool takes over the Worker `fromUrl` started and sends it `init`.
-    // Only now: from here on the pool holds a live Worker, and the provider
-    // is what destroys it.
-    workerPool.warm();
+    // The pool takes over the Worker `fromUrl` started and sends it `init`,
+    // or starts one if `fromUrl` could not. Only now: from here on the pool
+    // holds a live Worker, and the provider is what destroys it.
+    workerPool.warm(takeEarly?.());
     return provider;
   }
 

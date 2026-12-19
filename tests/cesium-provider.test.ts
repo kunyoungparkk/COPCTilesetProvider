@@ -13,6 +13,8 @@ import { resolveCrsDefinition } from '../src/crs/index.js';
 import { createTransformFromDefinition } from '../src/crs/worker.js';
 import * as crsWorkerModule from '../src/crs/worker.js';
 import * as poolModule from '../src/worker/pool.js';
+import { createWorkerSet } from '../src/worker/pool.js';
+import * as spawnModule from '../src/cesium-runtime/spawn.js';
 import type { WorkerPort } from '../src/worker/pool.js';
 import { autzenWkt } from './autzen-wkt.js';
 import { KOREAN_1985_MODIFIED_CENTRAL_BELT } from './epsg-wkt.js';
@@ -649,6 +651,47 @@ describe('COPCTilesetProvider.fromUrl', () => {
     });
 
     expect(provider.tileset.maximumScreenSpaceError).toBe(4);
+  });
+});
+
+describe('providers on the bundled Worker', () => {
+  it('share its Workers: a second provider starts none of its own', async () => {
+    const { spawn, ports } = fakeSpawner();
+    const spy = vi.spyOn(spawnModule, 'bundledWorkers').mockReturnValue(createWorkerSet(spawn));
+    try {
+      const one = await COPCTilesetProvider.fromUrl(FILE_URL, { fetch: autzenFetch().fetch });
+      const two = await COPCTilesetProvider.fromUrl(FILE_URL, { fetch: autzenFetch().fetch });
+
+      expect(ports).toHaveLength(1);
+      one.destroy();
+      expect(ports[0]?.terminated).toBe(false);
+      two.destroy();
+      expect(ports[0]?.terminated).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('leave a provider given spawnWorker with Workers of its own', async () => {
+    const shared = fakeSpawner();
+    const own = fakeSpawner();
+    const spy = vi.spyOn(spawnModule, 'bundledWorkers').mockReturnValue(createWorkerSet(shared.spawn));
+    try {
+      const bundled = await COPCTilesetProvider.fromUrl(FILE_URL, { fetch: autzenFetch().fetch });
+      const custom = await COPCTilesetProvider.fromUrl(FILE_URL, {
+        spawnWorker: own.spawn,
+        fetch: autzenFetch().fetch,
+      });
+
+      expect(shared.ports).toHaveLength(1);
+      expect(own.ports).toHaveLength(1);
+      custom.destroy();
+      expect(own.ports[0]?.terminated).toBe(true);
+      expect(shared.ports[0]?.terminated).toBe(false);
+      bundled.destroy();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
