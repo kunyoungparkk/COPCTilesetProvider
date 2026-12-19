@@ -5,6 +5,7 @@
 Stream static [COPC](https://copc.io/) point clouds into [CesiumJS](https://cesium.com/platform/cesiumjs/) — no pre-tiling, no backend, no conversion step.
 
 **[Live demo](https://kunyoungparkk.github.io/COPCTilesetProvider/)** — the screenshot above, running in your browser.
+[The same page on Montréal](https://kunyoungparkk.github.io/COPCTilesetProvider/?data=montreal) streams the city's 51.9 GB aerial survey.
 
 [![CI](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml/badge.svg)](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/copc-tileset-provider.svg)](https://www.npmjs.com/package/copc-tileset-provider)
