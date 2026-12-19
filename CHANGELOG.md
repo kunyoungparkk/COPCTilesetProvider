@@ -20,6 +20,16 @@ minors could carry behaviour changes, as 0.2.0 did.
   instead of 2.33 s. `spawnWorker` is therefore called once as `fromUrl`
   starts rather than on the first tile, and a Worker it returned is
   terminated if `fromUrl` rejects.
+- Points are sized by Cesium's attenuation, capped at 2 px, instead of drawn
+  as one pixel each; the globe no longer shows through between them up
+  close. On Autzen from 350 m, in headless Chromium at 1280×720, the pixels
+  no point covers went from 14.7% to 7.4%. Eye-dome lighting, which Cesium
+  turns on together with attenuation, is set off: code that only set
+  `pointCloudShading.attenuation = true` and relied on that now has to set
+  `eyeDomeLighting = true` as well. All three are fields of
+  `provider.tileset.pointCloudShading`, and
+  `provider.tileset.pointCloudShading.attenuation = false` restores the
+  one-pixel look.
 
 ## [2.2.2] — 2026-12-19
 

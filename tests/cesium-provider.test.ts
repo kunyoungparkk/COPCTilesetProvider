@@ -576,6 +576,24 @@ describe('COPCTilesetProvider.fromUrl', () => {
     }
   });
 
+  it('sizes points by attenuation, capped at 2 px, with eye-dome lighting off', async () => {
+    const provider = await COPCTilesetProvider.fromUrl(FILE_URL, {
+      spawnWorker,
+      fetch: autzenFetch().fetch,
+    });
+
+    // Read off the tileset rather than the options handed to Cesium: these
+    // are the fields a caller changes to get a different look.
+    const shading = provider.tileset.pointCloudShading;
+    expect(shading.attenuation).toBe(true);
+    expect(shading.maximumAttenuation).toBe(2);
+    // Cesium's own default is `true`, and it takes effect the moment
+    // attenuation is on.
+    expect(shading.eyeDomeLighting).toBe(false);
+
+    provider.destroy();
+  });
+
   it("computes extent from the header's measured min/max, not the octree cube", async () => {
     const { fetch } = autzenFetch();
 

@@ -69,6 +69,35 @@ export function startWorkerEarly(spawn: () => WorkerPort): {
   };
 }
 
+/**
+ * OVERVIEW §7's default look: points sized by attenuation, capped at 2 px.
+ *
+ * Cesium's own default draws every point as one pixel, and up close the
+ * globe shows through between them. Its own cap for an attenuated point
+ * under ADD refinement is 5 px, which is too much here: a point is sized by
+ * its tile's geometric error, and ADD (Decision 6) keeps the coarse
+ * ancestors' points on screen, so those draw as blocks. Measured (2026-12-19,
+ * headless Chromium on SwiftShader, 1280×720, Cesium 1.148.1, Autzen from
+ * 350 m with 4.1 M points on screen, the same loaded tiles for each
+ * setting): pixels no point covers are 14.7% at one pixel, 7.4% capped at
+ * 2 px and 4.6% at 5 px; a frame on that software rasteriser takes 1.07 s,
+ * 1.25 s and 2.50 s.
+ *
+ * Eye-dome lighting is off because Cesium's default for it is on, and that
+ * default takes effect the moment attenuation does. It outlines every depth
+ * jump, the gaps between points included, which suits a colour ramp and
+ * reads as drawn-on edges over photographic RGB.
+ *
+ * These are the tileset's own fields: a caller changes any of them through
+ * `provider.tileset.pointCloudShading`, and a style's `pointSize` still
+ * takes precedence over attenuation.
+ */
+const DEFAULT_POINT_CLOUD_SHADING = {
+  attenuation: true,
+  maximumAttenuation: 2,
+  eyeDomeLighting: false,
+};
+
 /** The file's root page always describes the octree from this key. */
 const ROOT_KEY = { depth: 0, x: 0, y: 0, z: 0 };
 
@@ -548,6 +577,7 @@ export class COPCTilesetProvider {
         // optimization to skip past — left at Cesium's own default.
         skipLevelOfDetail: false,
         maximumScreenSpaceError: options.maximumScreenSpaceError ?? DEFAULT_MAXIMUM_SCREEN_SPACE_ERROR,
+        pointCloudShading: DEFAULT_POINT_CLOUD_SHADING,
       });
     } finally {
       // Revoked only now: Cesium has already awaited the JSON by the time
