@@ -302,11 +302,12 @@ try {
   // recompile Cesium does for it anyway.
   const panel = document.getElementById('panel');
   const choice = (name) => panel.querySelector(`input[name="${name}"]:checked`).value;
+  let ownStyle;
   const restyle = () => {
     const color = COLOURS[choice('colour')];
     const show = SHOW[choice('show')];
-    tileset.style =
-      color || show ? new Cesium.Cesium3DTileStyle({ color, show }) : undefined;
+    ownStyle = color || show ? new Cesium.Cesium3DTileStyle({ color, show }) : undefined;
+    tileset.style = ownStyle;
     tileset.pointCloudShading.eyeDomeLighting = panel.querySelector('#edl').checked;
     tileset.pointCloudShading.maximumAttenuation = Number(panel.querySelector('#size').value);
   };
@@ -325,6 +326,23 @@ try {
     const rgb = panel.querySelector('input[value="rgb"]');
     rgb.closest('label').hidden = true;
     panel.querySelector('input[value="byClass"]').checked = true;
+  }
+  // A file opened by `?url=` starts on "RGB", that is unstyled, and if it has
+  // no colour the library gives it the height ramp with its root tile. The
+  // demo learns that from a style it did not write. From then on "RGB" would
+  // only clear the ramp and leave Cesium's flat grey, so it goes, and
+  // "Elevation" takes over the library's ramp, which spans the root tile's
+  // 1st to 99th percentile rather than a header Z range that outliers can
+  // stretch.
+  if (ownUrl) {
+    const stopWatching = tileset.tileLoad.addEventListener(() => {
+      if (tileset.style === ownStyle) return;
+      stopWatching();
+      COLOURS.elevation = tileset.style.style.color;
+      panel.querySelector('input[value="rgb"]').closest('label').hidden = true;
+      panel.querySelector('input[value="elevation"]').checked = true;
+      restyle();
+    });
   }
   restyle();
   panel.hidden = false;
