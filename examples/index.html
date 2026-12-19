@@ -35,8 +35,11 @@
       #panel fieldset:last-child { margin-bottom: 0; }
       #panel legend { padding: 0; color: #9a9a9a; }
       #panel label { display: block; cursor: pointer; }
+      #panel label[hidden] { display: none; }
       #panel input { margin: 0 7px 0 0; vertical-align: -1px; }
       #panel input[type="range"] { width: 96px; vertical-align: middle; }
+      #data a { display: block; color: #9ab8ff; }
+      #data a[aria-current] { color: #e6e6e6; text-decoration: none; cursor: default; }
       #source {
         position: absolute; top: 12px; left: 12px; z-index: 10;
         padding: 6px 10px; border-radius: 6px;
@@ -60,6 +63,11 @@
     <!-- Hidden until there is a tileset to style. A dead control panel sitting
          over the library's own error message would read as a second failure. -->
     <div id="panel" hidden>
+      <fieldset id="data">
+        <legend>Data</legend>
+        <a href="./" data-name="autzen">Autzen, 81 MB</a>
+        <a href="?data=montreal" data-name="montreal">Montréal, 51.9 GB</a>
+      </fieldset>
       <fieldset>
         <legend>Colour</legend>
         <label><input type="radio" name="colour" value="rgb" checked /> RGB</label>
