@@ -33,6 +33,20 @@ const widget = new Cesium.CesiumWidget('globe', {
   terrain: Cesium.Terrain.fromWorldTerrain(),
 });
 
+// Autzen is licensed CC BY 4.0 (github.com/PDAL/data, autzen/), which asks for
+// credit wherever it is shown, and Hobu, Inc. hosts the copy streamed here. A
+// credit shown on screen sits in the bar beside the imagery's; without
+// `true` it would hide in the popover that bar opens.
+widget.creditDisplay.addStaticCredit(
+  new Cesium.Credit(
+    'Autzen lidar: Watershed Sciences, Inc. (2010), classified and hosted by ' +
+      '<a href="https://hobu.co">Hobu, Inc.</a> · ' +
+      '<a href="https://github.com/PDAL/data/tree/main/autzen">PDAL/data</a> · ' +
+      '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>',
+    true,
+  ),
+);
+
 // The globe's imagery, best first. Google's tiles reach the page through ion,
 // which fetches them from Google under its own key, and when that key's daily
 // quota runs out every tile comes back 429 and the globe is bare blue
