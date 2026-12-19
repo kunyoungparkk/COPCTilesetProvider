@@ -16,6 +16,10 @@ them.
 - `positions.ts` — `toRelativePositions` transforms the view to ECEF and
   re-centres it on the tile's own bounding-box midpoint, for float32
   precision.
+- `ecef-fit.ts` — `fitEcef`, what `toRelativePositions` places a chunk's
+  points with instead of running the projection for each: a polynomial drawn
+  through the transform's own answers at a few positions across the chunk,
+  used only where it lands within a tenth of a millimetre of the transform.
 - `pnts.ts` — `encodePnts` writes the 3D Tiles 1.0 PNTS bytes, batch table
   included.
 - `pipeline.ts` — `encodeNode`, the pipeline's single entry point, composing
