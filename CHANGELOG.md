@@ -30,6 +30,16 @@ minors could carry behaviour changes, as 0.2.0 did.
   `provider.tileset.pointCloudShading`, and
   `provider.tileset.pointCloudShading.attenuation = false` restores the
   one-pixel look.
+- A file with no colour of its own is coloured by height. LAS point format 6
+  has no colour fields and rendered in Cesium's constant dark grey; a file
+  whose colour fields are all zero rendered black. Of 33 public files
+  surveyed, 12 are the first kind and 4 the second. When the root tile
+  arrives and shows the file has no colour, `provider.tileset.style` is now
+  set to a height ramp, blue to red, spanning the 1st to 99th percentile of
+  that tile's heights. It is set once and only if no style is set by then;
+  a style of your own replaces it, and `provider.tileset.style = undefined`
+  afterwards restores the bare points. The ramp is computed in the shader in
+  single precision, so it moves in steps of about half a metre.
 
 ## [2.2.2] — 2026-12-19
 

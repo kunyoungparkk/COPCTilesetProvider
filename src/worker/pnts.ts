@@ -57,6 +57,7 @@ const HEADER_LENGTH = 28;
 const MAGIC = 'pnts';
 
 const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
 
 function concatBytes(parts: Uint8Array[]): Uint8Array {
   const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
@@ -127,7 +128,9 @@ function padTrailing(json: string, precedingBytes: number): string {
  * rather than leaving them as reasoning. Cesium then renders the tile in the
  * constant dark grey `Model/PntsLoader.js:508` holds for exactly this case;
  * no colour is invented here, because a value this library made up would be
- * indistinguishable, to a caller, from one the file supplied.
+ * indistinguishable, to a caller, from one the file supplied. What a file
+ * with no colour looks like by default is the main thread's decision, made
+ * as a style a caller can see and replace (`cesium-runtime/elevation-style.ts`).
  *
  * LAS colour fields are 16 bits wide and PNTS `RGB` is 8 bits per channel.
  * Writers fill the fields two ways and no file says which: scaled to the full
@@ -154,9 +157,10 @@ function padTrailing(json: string, precedingBytes: number): string {
  * close the case, but it has to be made from points, and `fromUrl` reads
  * none (OVERVIEW §4).
  *
- * A file whose colour is all zeros is left alone and renders black. Dropping
- * `RGB` for an all-zero chunk would turn the uncoloured gaps of a coloured
- * file grey, tile by tile.
+ * A chunk whose colour is all zeros keeps its `RGB` section. Dropping it
+ * would turn the uncoloured gaps of a coloured file grey, tile by tile; a
+ * file whose colour is zero throughout is the same main-thread decision as a
+ * file with none.
  */
 export function encodePnts(view: View, placed: RelativePositions): ArrayBuffer {
   const count = view.pointCount;
@@ -310,4 +314,42 @@ export function encodePnts(view: View, placed: RelativePositions): ArrayBuffer {
   bytes.set(batchTableBinary, offset);
 
   return buffer;
+}
+
+/** The feature table of a tile `encodePnts` wrote, as views into it rather than copies. */
+export interface PntsPoints {
+  /** ECEF metres. */
+  readonly rtcCenter: readonly [number, number, number];
+  /** XYZ offsets from `rtcCenter`, one triplet per point. */
+  readonly positions: Float32Array;
+  /** One RGB triplet per point, or `undefined` for a tile written without the section. */
+  readonly rgb: Uint8Array | undefined;
+}
+
+/**
+ * Reads back what `encodePnts` wrote, for the main thread to look at a tile
+ * before handing it to Cesium. Here, beside the encoder, so the layout has
+ * one owner. It reads this encoder's tiles only: `POSITION` as float32 at the
+ * offset the feature table names, which the encoder aligns to 8 bytes.
+ */
+export function readPntsPoints(buffer: ArrayBuffer): PntsPoints {
+  const jsonLength = new DataView(buffer).getUint32(12, true);
+  const featureTable = JSON.parse(
+    textDecoder.decode(new Uint8Array(buffer, HEADER_LENGTH, jsonLength)),
+  ) as {
+    POINTS_LENGTH: number;
+    RTC_CENTER: [number, number, number];
+    POSITION: { byteOffset: number };
+    RGB?: { byteOffset: number };
+  };
+  const binaryStart = HEADER_LENGTH + jsonLength;
+  const valueCount = featureTable.POINTS_LENGTH * 3;
+  return {
+    rtcCenter: featureTable.RTC_CENTER,
+    positions: new Float32Array(buffer, binaryStart + featureTable.POSITION.byteOffset, valueCount),
+    rgb:
+      featureTable.RGB === undefined
+        ? undefined
+        : new Uint8Array(buffer, binaryStart + featureTable.RGB.byteOffset, valueCount),
+  };
 }
