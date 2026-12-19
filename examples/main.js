@@ -1,8 +1,8 @@
 import * as Cesium from 'cesium';
 import { COPCTilesetProvider } from 'copc-tileset-provider';
 
-// The page streams one of two files, picked by `?data=`, each straight from
-// its public bucket, cross-origin, which is the demo's point: nothing is copied
+// The page streams one of two listed files, picked by `?data=`, each straight
+// from its public bucket, cross-origin, which is the demo's point: nothing is copied
 // or re-hosted for this page to work. Autzen, the default, is small enough to
 // open anywhere. Montréal is what streaming is for: a file far too big to
 // download, of which a view reads a fraction. The panel switches between them
@@ -60,8 +60,75 @@ const DATASETS = {
     view: { longitude: -73.565, latitude: 45.488, height: 1400, heading: 330, pitch: -30 },
   },
 };
-const dataName = new URLSearchParams(location.search).get('data') === 'montreal' ? 'montreal' : 'autzen';
-const dataset = DATASETS[dataName];
+// `?url=` opens any other COPC file instead, so someone who has one can try it
+// here before installing anything: the page is the same, only the address
+// changes. What a listed dataset states by hand, such a file cannot, so the
+// page falls back to what it can learn or leave out. `&geoidHeight=` is the
+// one value it cannot guess (OVERVIEW §6: no automatic geoid); without it the
+// file's heights are read as ellipsoidal, and the library warns when the file
+// declares a vertical datum. Only http(s) is taken: the address also becomes
+// a link in the credit bar.
+const params = new URLSearchParams(location.search);
+const ownUrl = httpUrl(params.get('url'));
+const dataName = ownUrl ? undefined : params.get('data') === 'montreal' ? 'montreal' : 'autzen';
+const dataset = ownUrl
+  ? ownDataset(ownUrl, Number(params.get('geoidHeight')) || undefined)
+  : DATASETS[dataName];
+
+function httpUrl(text) {
+  if (!text) return undefined;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function ownDataset(url, geoidHeight) {
+  const name = decodeURIComponent(url.pathname.split('/').pop() || url.hostname);
+  // The licence is unknown here, so the credit names the file and where it
+  // lives, and the attribution its licence asks for stays with whoever
+  // shares the link. Built as an element so the address is never read as
+  // markup.
+  const link = document.createElement('a');
+  link.href = url.href;
+  link.textContent = name;
+  const dataset = {
+    url: url.href,
+    name,
+    size: undefined,
+    geoidHeight,
+    credit: `Data: ${link.outerHTML}`,
+    // Unknown until the root tile is read. Starting unstyled lets the library
+    // colour a file that has no colour by height (Decision 6), which is the
+    // right first picture either way.
+    hasColour: true,
+    // The full 16-bit range: a file's own spread is not known in advance.
+    intensityCeiling: 65535,
+  };
+  // For the counter's "of …", which reads it on every frame, so the file's
+  // first read never waits for this answer.
+  fileSize(url.href).then((size) => {
+    dataset.size = size;
+  });
+  return dataset;
+}
+
+// Content-Length is one of the headers a cross-origin response always
+// exposes, unlike the Content-Range of the reads themselves (Decision 4). A
+// host that refuses HEAD leaves the size unknown, and the counter shows what
+// was read alone.
+async function fileSize(url) {
+  try {
+    const response = await fetch(url, { method: 'HEAD' });
+    const bytes = Number(response.headers.get('content-length'));
+    if (!response.ok || !(bytes > 0)) return undefined;
+    return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+  } catch {
+    return undefined;
+  }
+}
 
 // Google Maps 2D Satellite, in the account the deploy token belongs to.
 const ION_IMAGERY_ASSET_ID = 3830182;
@@ -243,7 +310,14 @@ try {
     tileset.pointCloudShading.eyeDomeLighting = panel.querySelector('#edl').checked;
     tileset.pointCloudShading.maximumAttenuation = Number(panel.querySelector('#size').value);
   };
-  panel.querySelector(`#data a[data-name="${dataName}"]`).setAttribute('aria-current', 'page');
+  if (ownUrl) {
+    const current = document.createElement('a');
+    current.textContent = dataset.name;
+    current.setAttribute('aria-current', 'page');
+    panel.querySelector('#data').append(current);
+  } else {
+    panel.querySelector(`#data a[data-name="${dataName}"]`).setAttribute('aria-current', 'page');
+  }
   // A file without colour fields has nothing for "RGB" to show, so it starts
   // on classification. Styled before its first tile arrives, it also keeps
   // the library from giving it the height ramp it gives such files.
@@ -265,7 +339,7 @@ try {
   stopCounting = widget.scene.postRender.addEventListener(() => {
     const { requests, bytesRequested } = provider.stats().range;
     const read = (bytesRequested / 1e6).toFixed(1);
-    const text = `${requests} range requests\n${read} MB read of ${dataset.size}`;
+    const text = `${requests} range requests\n${read} MB read` + (dataset.size ? ` of ${dataset.size}` : '');
     if (text === last) return;
     last = text;
     out.textContent = text;
