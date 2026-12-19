@@ -126,9 +126,12 @@ Each point carries these batch-table properties:
 | `NumberOfReturns` | uint8 | LAS number of returns |
 
 Unstyled, points take the file's own colour, whether its writer scaled it to
-LAS's 16 bits or left 8-bit values in those fields. LAS point format 6 carries
-none, so such a file renders in Cesium's constant dark grey until a style
-gives it a colour — every property above is still there to style on.
+LAS's 16 bits or left 8-bit values in those fields. A file with no colour —
+LAS point format 6, or colour fields left at zero — is coloured by height
+instead, blue at the bottom and red at the top: when its first tile arrives,
+`provider.tileset.style` is set to a height ramp, unless you have set a style
+by then. It is an ordinary style. Replace it with your own, or set
+`provider.tileset.style = undefined` afterwards for the bare points.
 
 Points are sized by Cesium's attenuation, capped at 2 px, with eye-dome
 lighting off. Those are the tileset's own settings, so change them there:

@@ -1,3 +1,4 @@
+import { Cesium3DTileStyle } from 'cesium';
 import { Info, Las } from 'copc';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Admission, Budget } from '../src/budget/index.js';
@@ -20,6 +21,7 @@ import { autzenWkt } from './autzen-wkt.js';
 import { bufferReader } from './fake-reader.js';
 import { FILE_URL, fixtureBytes as fixture } from './fixtures.js';
 import { encodeHierarchyPage } from './hierarchy-page.js';
+import { NO_COLOUR, tileAtHeights } from './pnts-tile.js';
 import { createNodeWorkerPort } from './worker-port-node.js';
 
 const TOKEN_BASE = 'copc://a1b2c3/';
@@ -233,6 +235,107 @@ describe('a point tile', () => {
     },
     WORKER_TEST_TIMEOUT,
   );
+});
+
+describe('a file with no colour', () => {
+  const ROOT = `${TOKEN_BASE}n/0-0-0-0`;
+  const CHILD = `${TOKEN_BASE}n/1-0-0-0`;
+  const HEIGHTS = [100, 110, 120, 130];
+  const COLOURLESS = (): ArrayBuffer => tileAtHeights(HEIGHTS, NO_COLOUR(HEIGHTS.length));
+
+  /**
+   * A codec over a root and one child, whose Worker pool answers each tile
+   * with whatever PNTS the test queued for its URI — the decode itself is
+   * `tests/worker-*.test.ts`'s subject, not this block's.
+   */
+  async function codecAnswering(tiles: Record<string, () => ArrayBuffer>) {
+    const { transform } = await crsSetup();
+    let next: (() => ArrayBuffer) | undefined;
+    const context: CodecContext = {
+      workerPool: {
+        encode: () => {
+          throw new Error('unused');
+        },
+        encodeWhenAdmitted: () => {
+          if (next === undefined) throw new Error('no tile queued');
+          return Promise.resolve(next());
+        },
+        warm: () => {
+          /* unused */
+        },
+        destroy: () => {
+          /* unused */
+        },
+      },
+      header: { pointDataRecordFormat: 7, pointDataRecordLength: 36, scale: [1, 1, 1], offset: [0, 0, 0] },
+      filePointCount: 10_653_336,
+      entries: new Map<string, TileEntry>([
+        [ROOT, { kind: 'points', key: { depth: 0, x: 0, y: 0, z: 0 }, offset: 0, length: 0, pointCount: 4 }],
+        [CHILD, { kind: 'points', key: { depth: 1, x: 0, y: 0, z: 0 }, offset: 0, length: 0, pointCount: 4 }],
+      ]),
+      tilesetContext: tilesetContextFor(transform),
+      synthesizedAncestors: { count: 0 },
+      hierarchyPagesExpanded: { count: 0 },
+    };
+    const codec = createCodec(context);
+    const tileset = fakeTileset();
+    return {
+      tileset,
+      load: async (url: string): Promise<void> => {
+        next = tiles[url];
+        await codec.createContent(tileset, fakeTile(), fakeResource(url), new ArrayBuffer(0));
+      },
+    };
+  }
+
+  it('styles the tileset by height once the root tile shows the file has none', async () => {
+    const { tileset, load } = await codecAnswering({ [ROOT]: COLOURLESS });
+
+    await load(ROOT);
+
+    expect(tileset.style).toBeInstanceOf(Cesium3DTileStyle);
+  });
+
+  it('leaves a coloured file unstyled', async () => {
+    const { tileset, load } = await codecAnswering({
+      [ROOT]: () => tileAtHeights(HEIGHTS, HEIGHTS.map(() => [256, 512, 768] as const)),
+    });
+
+    await load(ROOT);
+
+    expect(tileset.style).toBeUndefined();
+  });
+
+  it("leaves the caller's style in place", async () => {
+    const { tileset, load } = await codecAnswering({ [ROOT]: COLOURLESS });
+    const theirs = new Cesium3DTileStyle({ color: "color('white')" });
+    tileset.style = theirs;
+
+    await load(ROOT);
+
+    expect(tileset.style).toBe(theirs);
+  });
+
+  it('decides from the root tile, not from whichever tile arrives first', async () => {
+    // A child covers one octant. Colourless there can be a coloured file's
+    // gap; only the root samples the whole file.
+    const { tileset, load } = await codecAnswering({ [CHILD]: COLOURLESS });
+
+    await load(CHILD);
+
+    expect(tileset.style).toBeUndefined();
+  });
+
+  it('decides once: a style the caller cleared stays cleared when the root is loaded again', async () => {
+    // Cesium unloads tiles under memory pressure and asks for them again.
+    const { tileset, load } = await codecAnswering({ [ROOT]: COLOURLESS });
+    await load(ROOT);
+    tileset.style = undefined;
+
+    await load(ROOT);
+
+    expect(tileset.style).toBeUndefined();
+  });
 });
 
 describe('a hierarchy tile', () => {
