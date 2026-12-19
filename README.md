@@ -1,8 +1,10 @@
-<img width="1280" height="649" alt="The Autzen stadium point cloud streamed onto Cesium World Terrain by HTTP Range request" src="https://github.com/user-attachments/assets/18d6bd12-5fce-4b57-859e-4be8a65d3478" />
+<a href="https://kunyoungparkk.github.io/COPCTilesetProvider/"><img width="1280" height="649" alt="The Autzen stadium point cloud streamed onto Cesium World Terrain by HTTP Range request" src="https://github.com/user-attachments/assets/18d6bd12-5fce-4b57-859e-4be8a65d3478" /></a>
 
 # copc-tileset-provider
 
 Stream static [COPC](https://copc.io/) point clouds into [CesiumJS](https://cesium.com/platform/cesiumjs/) — no pre-tiling, no backend, no conversion step.
+
+**[Live demo](https://kunyoungparkk.github.io/COPCTilesetProvider/)** — the screenshot above, running in your browser.
 
 [![CI](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml/badge.svg)](https://github.com/kunyoungparkk/COPCTilesetProvider/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/copc-tileset-provider.svg)](https://www.npmjs.com/package/copc-tileset-provider)
