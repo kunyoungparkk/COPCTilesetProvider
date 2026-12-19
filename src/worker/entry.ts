@@ -18,22 +18,25 @@ import type { FromWorker, ToWorker } from './protocol.js';
 export function createWorkerHandler(
   post: (message: FromWorker, transfer: readonly ArrayBuffer[]) => void,
 ): (message: ToWorker) => Promise<void> {
-  // The one transform this Worker will ever build. `init` carries the
-  // definition and the geoid height once and nothing may change them
-  // afterwards (`WorkerPoolOptions` fixes both for the pool's whole life), so
-  // every chunk projects through this same object.
+  // The transform from the latest `init`, which every chunk after it projects
+  // through. A Worker is sent `init` again when the pool moves it to a file
+  // on another coordinate system (`WorkerSet` in pool.ts), and never while
+  // it is busy; a chunk already being encoded took its transform as an
+  // argument when it started, so a later `init` cannot reach it.
   //
   // Building it here is also what proves the definition is usable in this
   // realm before any tile depends on it: `createTransformFromDefinition`
   // refuses a `+nadgrids` table or a `proj4.defs` alias, neither of which a
-  // Worker can resolve. Assigned only when that succeeds, so a failed init
-  // leaves this `undefined` and the guard below refuses every later encode —
-  // the invariant is held by this variable rather than by a second throw
-  // deeper in the pipeline.
+  // Worker can resolve. Cleared before each attempt and assigned only when
+  // that succeeds, so a failed init leaves this `undefined` and the guard
+  // below refuses every later encode — rather than running it on the system
+  // the Worker was being moved away from. The invariant is held by this
+  // variable rather than by a second throw deeper in the pipeline.
   let transform: CrsTransform | undefined;
 
   return async (message) => {
     if (message.kind === 'init') {
+      transform = undefined;
       try {
         transform = createTransformFromDefinition(
           message.definition,

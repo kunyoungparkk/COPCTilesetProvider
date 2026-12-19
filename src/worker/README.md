@@ -38,10 +38,14 @@ them.
   `dist/worker.js` is built from (see Limits below).
 
 **Main-thread realm** — `pool.ts`: `createWorkerPool`, `WorkerPool`,
-`EncodeVerdict`, `EncodeRequest`, `WorkerPoolOptions`, `DEFAULT_POOL_SIZE`.
-Admits work against a `Budget` lease, spawns `WorkerPort`s lazily — `warm()`
-starts the first one ahead of the work — dispatches
-admitted tasks to whichever port is free and ready, and settles each task's
+`createWorkerSet`, `WorkerSet`, `EncodeVerdict`, `EncodeRequest`,
+`WorkerPoolOptions`, `DEFAULT_POOL_SIZE`. A pool admits work against its own
+`Budget` lease; the ports belong to a `WorkerSet`, which several pools can
+share — every provider on the bundled Worker draws on one per page. The set
+spawns `WorkerPort`s lazily — `warm()` starts the first one ahead of the
+work — and hands admitted tasks to whichever port is free and ready, taking
+the pools' queues in turn. A port moves to another pool's coordinate system
+by being sent `init` again while idle. The pool settles each task's
 promise exactly once no matter which terminal path gets there first: success,
 a `failed` reply, either cancellation shape (never posted vs. already
 posted), a port error, or the pool's own `destroy()`. `EncodeRequest.compressed`

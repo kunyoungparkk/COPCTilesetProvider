@@ -36,17 +36,25 @@ export type EncodeVerdict =
   | { readonly verdict: 'deferred' }
   | { readonly verdict: 'rejected'; readonly reason: RejectionReason };
 
-/** `createWorkerPool`'s constructor options. `spawn` and `definition` are fixed for the pool's whole lifetime — see `spawnSlot`'s own doc for what that means when either one fails. */
-export interface WorkerPoolOptions {
-  readonly spawn: () => WorkerPort;
+/**
+ * `createWorkerPool`'s constructor options. `definition`, `geoidHeight` and
+ * `metresPerVerticalUnit` are fixed for the pool's whole lifetime: together
+ * they are what `init` tells a Worker before it encodes this pool's chunks.
+ *
+ * The Workers come either from `spawn`, in a set of the pool's own, or from
+ * `workers`, a set other pools draw on too (`createWorkerSet`).
+ */
+export type WorkerPoolOptions = {
   readonly definition: string;
-  /** Fixed for the pool's whole lifetime, like `definition`: it rides the one `init` message each slot gets. */
   readonly geoidHeight?: number;
-  /** Fixed for the pool's whole lifetime and carried on `init`, like `geoidHeight`. */
   readonly metresPerVerticalUnit?: number;
   readonly budget: Budget;
+  /**
+   * The most Workers this pool wants running. A shared set runs as many as
+   * the largest `size` among the pools drawing on it.
+   */
   readonly size?: number;
-}
+} & ({ readonly spawn: () => WorkerPort } | { readonly workers: WorkerSet });
 
 /** Admits decode work against a `Budget` and posts it to a small pool of `WorkerPort`s, settling each task's promise exactly once regardless of which terminal path gets there (OVERVIEW §3 Decision 5). */
 export interface WorkerPool {
@@ -97,24 +105,59 @@ export interface WorkerPool {
    */
   encodeWhenAdmitted(request: EncodeRequest, signal?: AbortSignal): Promise<ArrayBuffer>;
   /**
-   * Starts one port now if the pool has none, so its start-up — a Worker
+   * Starts one port now if the set has none, so its start-up — a Worker
    * thread, the bundle's evaluation, `init` — overlaps whatever the caller
    * does before the first `encode` instead of delaying that task.
+   *
+   * `port`, when given, is that port: one the caller started even earlier.
+   * The set takes it only while it has none of its own, and otherwise
+   * terminates it, since nothing else holds it.
    *
    * It admits nothing and waits on nothing. A port that cannot be made, or
    * that never starts, is dropped like any other, and the first `encode`
    * spawns again.
    */
-  warm(): void;
+  warm(port?: WorkerPort): void;
   /**
-   * Fails every outstanding task, releases every lease, terminates every
-   * port, and rejects further admission. Each task is settled exactly once
-   * regardless of whether `destroy()` or its own reply gets there first.
-   * Also settles every `encodeWhenAdmitted` call still waiting for a lease —
-   * left unsettled, one would outlive the pool and its tile would never
-   * reach `tilesLoaded`.
+   * Fails every outstanding task, releases every lease, and rejects further
+   * admission. Each task is settled exactly once regardless of whether
+   * `destroy()` or its own reply gets there first. Also settles every
+   * `encodeWhenAdmitted` call still waiting for a lease — left unsettled, one
+   * would outlive the pool and its tile would never reach `tilesLoaded`.
+   *
+   * The ports are terminated when this was the last pool drawing on the set.
+   * Otherwise they stay with the others, and a port still busy with one of
+   * this pool's chunks drops the reply and takes their next task.
    */
   destroy(): void;
+}
+
+/**
+ * Workers that several pools draw on: what every provider on a page that
+ * uses the bundled Worker shares (OVERVIEW §7, Worker pool size).
+ *
+ * Each pool keeps its own budget and queue (Decision 5). The set holds the
+ * ports and the coordinate system each was last sent in `init`, and hands a
+ * free port the next task, taking the pools' queues in turn. A port moves to
+ * another coordinate system by being sent `init` again while it is idle,
+ * and gets its task once it answers `ready`.
+ *
+ * Every method other than `hasWorkers` and `spawn` is `createWorkerPool`'s.
+ */
+export interface WorkerSet {
+  /** Makes one port. `fromUrl` starts its early Worker with this. */
+  readonly spawn: () => WorkerPort;
+  /** True while a port is running or starting: `fromUrl` then starts no early Worker. */
+  hasWorkers(): boolean;
+  attach(client: Client): void;
+  /** Ends every port once no pool is left, so the next one starts afresh. */
+  detach(client: Client): void;
+  dispatch(): void;
+  warm(client: Client, port: WorkerPort | undefined): void;
+  /** Fails `client`'s tasks still on a port; the port stays busy until it replies. */
+  abandonPosted(client: Client, error: Error): void;
+  /** Ids for `init` and `encode` alike, unique on every port of the set. */
+  nextId(): number;
 }
 
 // OVERVIEW §7: worker pool size 4. `Budget`'s own `decodeJobs` limit (§7:
@@ -148,15 +191,53 @@ interface Task {
   readonly lease: Lease;
   readonly settle: (result: ArrayBuffer) => void;
   readonly fail: (error: Error) => void;
+  /** The pool that admitted it, whose lease it holds. */
+  readonly client: Client;
   abandoned: boolean;
   detachAbortListener: (() => void) | undefined;
 }
 
-/** One spawned port and what it is doing right now. */
+/**
+ * What `init` carries. Two pools' chunks can follow each other on a port
+ * without a second `init` only when all three match, which `key` compares
+ * at once.
+ */
+interface Bundle {
+  readonly key: string;
+  readonly definition: string;
+  readonly geoidHeight: number | undefined;
+  readonly metresPerVerticalUnit: number | undefined;
+}
+
+/** One pool, as its `WorkerSet` sees it. */
+interface Client {
+  readonly bundle: Bundle;
+  readonly size: number;
+  /**
+   * Tasks holding a lease, waiting for a free ready port. Never holds a
+   * `deferred` or `rejected` request — those are returned to the caller and
+   * forgotten here (see the "defers when the budget defers, posts nothing,
+   * and remembers nothing" test).
+   */
+  readonly waiting: Task[];
+  /** Releases `task`'s lease and lets the pool's own waiters in. */
+  finish(task: Task): void;
+}
+
+/**
+ * One spawned port and what it is doing right now.
+ *
+ * `bundle` and `initId` are those of the last `init` it was sent. `ready`
+ * is false from each `init` until its answer; `started` stays true once the
+ * first one was answered. `busy` is also set while a port is being moved to
+ * another coordinate system, to the task it is being moved for.
+ */
 interface Slot {
   readonly port: WorkerPort;
-  readonly initId: number;
+  bundle: Bundle;
+  initId: number;
   ready: boolean;
+  started: boolean;
   busy: Task | undefined;
 }
 
@@ -177,8 +258,375 @@ interface Waiter {
 }
 
 /**
+ * Normalizes any thrown or `AbortSignal.reason` value into an `Error`.
+ * Neither is guaranteed to already be one — a thrown value can be anything,
+ * and `reason` is typed `any` because a caller may pass any value to
+ * `controller.abort(reason)`.
+ */
+function toError(thrown: unknown): Error {
+  return thrown instanceof Error ? thrown : new Error(String(thrown));
+}
+
+/** Fails `task` with `error` and finishes it. Shared by every path that fails a task outright: abort, a port error, a failed `init`, and `destroy()`. */
+function abandon(task: Task, error: Error): void {
+  task.fail(error);
+  task.client.finish(task);
+}
+
+/**
+ * Builds a set of lazily spawned `WorkerPort`s for pools to draw on — see
+ * `WorkerSet`. A pool built with `spawn` gets a set of its own.
+ */
+export function createWorkerSet(spawn: () => WorkerPort): WorkerSet {
+  const slots: Slot[] = [];
+  // The pools drawing on this set, in the order they came. `turn` is the
+  // index of the one whose task goes next when a port frees up.
+  const clients: Client[] = [];
+  let turn = 0;
+  let nextId = 0;
+
+  /** As many ports as the largest pool asks for. */
+  function capacity(): number {
+    return clients.reduce((most, client) => Math.max(most, client.size), 0);
+  }
+
+  function waitingCount(): number {
+    return clients.reduce((sum, client) => sum + client.waiting.length, 0);
+  }
+
+  /** The next pool in turn with a task waiting, without taking its turn. */
+  function nextClient(): Client | undefined {
+    for (let step = 0; step < clients.length; step++) {
+      const client = clients[(turn + step) % clients.length];
+      if (client !== undefined && client.waiting.length > 0) return client;
+    }
+    return undefined;
+  }
+
+  function failWaiting(doomed: readonly Task[], error: Error): void {
+    for (const task of doomed) {
+      abandon(task, error);
+    }
+  }
+
+  /**
+   * `spawn` cannot make a Worker, the port it just made cannot even accept
+   * the `init` message, or the Worker errored before it ever answered `init`
+   * — either way this attempt never produced a usable slot. Unlike
+   * `handleMessage`'s `failed`-init branch, which fails only the tasks on
+   * that slot's coordinate system, none of these is decided by a definition,
+   * so none says anything certain about any *other* slot: a sibling spawned
+   * earlier can be perfectly healthy and busy on its own task right now,
+   * and one still starting answers for itself by becoming ready or failing
+   * the same way. So the waiting backlog — every pool's — is only failed
+   * when this was the set's last hope of ever draining it —
+   * `slots.length === 0` — and otherwise left alone, for a healthy sibling
+   * (or a later `encode()`) to serve.
+   */
+  function failIfHopeless(error: Error): void {
+    if (slots.length > 0) return;
+    const doomed = clients.flatMap((client) => client.waiting.splice(0, client.waiting.length));
+    failWaiting(doomed, error);
+  }
+
+  /**
+   * Sends `slot` the `init` for `bundle`. A port that throws on it never
+   * reached the Worker, the same outcome as a `failed` init reply, just
+   * discovered synchronously instead of over a message: the slot is dropped
+   * and the error returned for the caller to settle what was counting on it.
+   */
+  function sendInit(slot: Slot, bundle: Bundle): Error | undefined {
+    slot.bundle = bundle;
+    slot.initId = nextId++;
+    slot.ready = false;
+    try {
+      slot.port.post(
+        {
+          kind: 'init',
+          id: slot.initId,
+          definition: bundle.definition,
+          ...(bundle.geoidHeight !== undefined && { geoidHeight: bundle.geoidHeight }),
+          ...(bundle.metresPerVerticalUnit !== undefined && {
+            metresPerVerticalUnit: bundle.metresPerVerticalUnit,
+          }),
+        },
+        [],
+      );
+      return undefined;
+    } catch (thrown) {
+      removeSlot(slot);
+      return toError(thrown);
+    }
+  }
+
+  /** Starts a port on `bundle`: `given` if there is one, else a new one from `spawn`. */
+  function spawnSlot(bundle: Bundle, given?: WorkerPort): void {
+    let port: WorkerPort;
+    if (given !== undefined) {
+      port = given;
+    } else {
+      try {
+        port = spawn();
+      } catch (thrown) {
+        failIfHopeless(toError(thrown));
+        return;
+      }
+    }
+    const slot: Slot = { port, bundle, initId: -1, ready: false, started: false, busy: undefined };
+    slots.push(slot);
+    port.onMessage((message) => handleMessage(slot, message));
+    port.onError((error) => handlePortError(slot, error));
+    const error = sendInit(slot, bundle);
+    if (error !== undefined) failIfHopeless(error);
+  }
+
+  /**
+   * Drops a dead port from the set and terminates it. `dispatch` treats a
+   * shrunken `slots` as room to spawn a replacement. Terminating here (not
+   * only once the last pool is gone) matters because a `failed` init or an
+   * `onError` leaves the underlying Worker thread itself alive — it merely
+   * reported a problem — so leaving `slots` as the only reference to it
+   * would leak that thread and its laz-perf WASM instance.
+   */
+  function removeSlot(slot: Slot): void {
+    const index = slots.indexOf(slot);
+    if (index !== -1) slots.splice(index, 1);
+    slot.port.terminate();
+  }
+
+  function postEncode(slot: Slot, task: Task): void {
+    slot.busy = task;
+    try {
+      slot.port.post(
+        {
+          kind: 'encode',
+          id: task.id,
+          compressed: task.request.compressed,
+          header: task.request.header,
+          pointCount: task.request.pointCount,
+        },
+        [task.request.compressed],
+      );
+    } catch (thrown) {
+      // The port accepted `init` but not this `encode` — a non-cloneable
+      // payload (a detached buffer, an unusable header) or a port that
+      // broke between the two. Either way this task never reached the
+      // Worker, so it is failed the same way a crashed port's task is
+      // (`handlePortError`): the slot is dropped, not left busy forever,
+      // and only this one task is doomed — a sibling waiting task may
+      // still succeed on a different port.
+      slot.busy = undefined;
+      removeSlot(slot);
+      // `post` itself can run caller code that settles `task` first — a
+      // `WorkerPort` is a public option, so a third-party one could abort
+      // `task`'s own signal from inside `post` before throwing. `finish`
+      // already ran in that case, so abandoning it again would release its
+      // lease a second time. `handlePortError` and `destroy()` guard the
+      // same way for the same reason.
+      if (!task.abandoned) {
+        abandon(task, toError(thrown));
+      }
+    }
+  }
+
+  /**
+   * Assigns as many waiting tasks as there are free, ready ports right now,
+   * one pool's task at a time in turn, so a pool with a long queue does not
+   * keep the others waiting.
+   *
+   * A task goes to a free port already on its pool's coordinate system when
+   * there is one. Otherwise any free port is sent `init` for it first and
+   * holds the task until it answers — far cheaper than starting another
+   * Worker, which is why that comes before spawning.
+   */
+  function dispatch(): void {
+    for (;;) {
+      const client = nextClient();
+      if (client === undefined) return;
+      const free = slots.filter((candidate) => candidate.ready && candidate.busy === undefined);
+      const slot = free.find((candidate) => candidate.bundle.key === client.bundle.key) ?? free[0];
+      if (slot === undefined) {
+        // No free, ready port exists right now. Growing the set is not the
+        // only other way one can become available: a busy slot frees itself
+        // and calls dispatch() again, and so does a not-yet-ready slot, via
+        // handleMessage's `ready` branch. `unassigned` counts every slot not
+        // currently busy, ready or not — each one is capacity already paid
+        // for (a laz-perf WASM instance mid-startup) and arriving on its
+        // own, so spawning is only worth it when there is more waiting work
+        // than that already covers.
+        const unassigned = slots.filter((candidate) => candidate.busy === undefined).length;
+        if (slots.length < capacity() && waitingCount() > unassigned) spawnSlot(client.bundle);
+        return;
+      }
+      const task = client.waiting.shift();
+      if (task === undefined) return; // unreachable: nextClient just checked this
+      turn = (clients.indexOf(client) + 1) % clients.length;
+      if (slot.bundle.key === client.bundle.key) {
+        postEncode(slot, task);
+        continue;
+      }
+      slot.busy = task;
+      const error = sendInit(slot, client.bundle);
+      if (error !== undefined) {
+        slot.busy = undefined;
+        if (!task.abandoned) abandon(task, error);
+      }
+    }
+  }
+
+  function handlePortError(slot: Slot, error: Error): void {
+    removeSlot(slot);
+    const task = slot.busy;
+    slot.busy = undefined;
+    // A crash between tasks (nothing assigned) or after this task was
+    // already abandoned needs no settling — either way, there is nothing
+    // left to fail.
+    if (task !== undefined && !task.abandoned) {
+      abandon(task, error);
+    }
+    if (!slot.started) {
+      // The Worker never started — a browser that refuses its script (a
+      // `worker-src` CSP that forbids `blob:`) fires exactly this. Nothing
+      // was posted to it, but the waiting tasks were counting on it.
+      // Spawning a replacement would ask the browser the same question, and
+      // when every Worker is refused that is a loop, so this is
+      // `failIfHopeless`'s case: a sibling still starting may yet serve the
+      // waiting tasks, and once none is left they fail with this error
+      // instead of holding their leases forever.
+      failIfHopeless(error);
+    }
+  }
+
+  function handleMessage(slot: Slot, message: FromWorker): void {
+    if (message.kind === 'ready') {
+      // A reply for a different init than this slot's latest — one sent to
+      // another slot, or an earlier one of its own — must not mark this
+      // slot ready, the same way `done`/`failed` below only resolve the
+      // task whose id matches what this slot was actually given.
+      if (message.id !== slot.initId) return;
+      slot.ready = true;
+      slot.started = true;
+      const task = slot.busy;
+      if (task !== undefined) {
+        // The task this port was moved to another coordinate system for.
+        // Cancelled meanwhile, it frees the port instead.
+        if (task.abandoned) {
+          slot.busy = undefined;
+        } else {
+          postEncode(slot, task);
+        }
+      }
+      dispatch();
+      return;
+    }
+
+    if (message.kind === 'failed' && message.id === slot.initId) {
+      // The Worker never became usable on this coordinate system. `init`
+      // fails only when `createTransformFromDefinition` throws, a pure
+      // function of what `init` carries, so it fails the exact same way on
+      // a replacement — respawning immediately would ask the same question
+      // and expect a different answer, the same reasoning OVERVIEW §3
+      // Decision 4 already applies to a 4xx (a request that is wrong stays
+      // wrong). Every task still waiting on this system fails now, with
+      // this reply's own error, rather than holding its lease forever on a
+      // retry that cannot succeed either. Nothing here spawns for them: a
+      // later `encode()` may still try again on a fresh port, so attempts
+      // stay bounded by demand rather than by replies.
+      //
+      // This also fails tasks a sibling port might have been about to take,
+      // which sounds harsh until you look at what can raise it: a sibling
+      // sent the same `init` will fail identically when it answers. There
+      // is no healthy sibling for this system. Pools on another system are
+      // untouched.
+      //
+      // Their queues are emptied before anything is failed: failing a task
+      // dispatches again, and must not find these still waiting.
+      removeSlot(slot);
+      const error = fromWire(message.error);
+      const doomed = clients
+        .filter((client) => client.bundle.key === slot.bundle.key)
+        .flatMap((client) => client.waiting.splice(0, client.waiting.length));
+      const task = slot.busy;
+      slot.busy = undefined;
+      if (task !== undefined && !task.abandoned) abandon(task, error);
+      failWaiting(doomed, error);
+      return;
+    }
+
+    const task = slot.busy;
+    // A `done`/`failed` for a slot with nothing assigned, or for an id that
+    // does not match what is assigned, is not this set's to resolve.
+    if (task === undefined || task.id !== message.id) return;
+
+    slot.busy = undefined;
+    if (task.abandoned) {
+      // This task already finished — aborted while posted, or failed by
+      // its pool's `destroy()` while still posted; either way `slot.busy`
+      // was deliberately left pointing at it until this real reply arrived.
+      // Its lease was already released and its promise already settled.
+      // This reply only means the Worker finally finished the work nobody
+      // wants anymore — the slot is what was still occupied, and it is free
+      // now.
+      dispatch();
+      return;
+    }
+
+    if (message.kind === 'done') {
+      task.settle(message.pnts);
+    } else {
+      task.fail(fromWire(message.error));
+    }
+    task.client.finish(task);
+  }
+
+  return {
+    spawn,
+    hasWorkers: () => slots.length > 0,
+
+    attach(client: Client): void {
+      clients.push(client);
+    },
+
+    detach(client: Client): void {
+      const index = clients.indexOf(client);
+      if (index === -1) return;
+      clients.splice(index, 1);
+      if (index < turn) turn--;
+      turn = clients.length === 0 ? 0 : turn % clients.length;
+      if (clients.length > 0) return;
+      // Posted tasks' ports are terminated regardless: the last pool has
+      // already failed whatever it still had on them.
+      for (const slot of slots.splice(0, slots.length)) {
+        slot.port.terminate();
+      }
+    },
+
+    dispatch,
+
+    warm(client: Client, port: WorkerPort | undefined): void {
+      if (slots.length > 0) {
+        port?.terminate();
+        return;
+      }
+      spawnSlot(client.bundle, port);
+    },
+
+    abandonPosted(client: Client, error: Error): void {
+      for (const slot of slots) {
+        const task = slot.busy;
+        if (task !== undefined && task.client === client && !task.abandoned) {
+          abandon(task, error);
+        }
+      }
+    },
+
+    nextId: () => nextId++,
+  };
+}
+
+/**
  * Builds a pool that admits decode work against `options.budget` and posts it
- * to lazily spawned `WorkerPort`s.
+ * to the ports of its `WorkerSet`.
  *
  * The budget is the queue: OVERVIEW §3 Decision 5's three-way admission
  * (admitted/deferred/rejected) is this pool's only queueing for `encode`.
@@ -190,157 +638,30 @@ interface Waiter {
  * queue (see its own doc on `WorkerPool`).
  */
 export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
-  const { spawn, definition, geoidHeight, metresPerVerticalUnit, budget } = options;
-  const size = options.size ?? DEFAULT_POOL_SIZE;
+  const { definition, geoidHeight, metresPerVerticalUnit, budget } = options;
+  const workers = 'workers' in options ? options.workers : createWorkerSet(options.spawn);
 
-  const slots: Slot[] = [];
-  // Tasks holding a lease, waiting for a free ready port. Never holds a
-  // `deferred` or `rejected` request — those are returned to the caller and
-  // forgotten here (see the "defers when the budget defers, posts nothing,
-  // and remembers nothing" test).
-  const waiting: Task[] = [];
   // Requests waiting on `encodeWhenAdmitted` for a decode-job lease, in the
   // order they arrived. Drained one at a time in `finish`, the one place a
   // lease is released — precisely one unit of capacity just freed, so only
   // the head is worth retrying; anything behind it is still exactly as
   // unadmitted as it was.
   const deferredWaiters: Waiter[] = [];
-  let nextId = 0;
   let destroyed = false;
 
-  /**
-   * `spawn` cannot make a Worker, the port it just made cannot even accept
-   * the `init` message, or the Worker errored before it ever answered `init`
-   * — either way this attempt never produced a usable slot. Unlike
-   * `handleMessage`'s `failed`-init branch — whose own comment says "there
-   * is no healthy sibling in this failure mode", true there because `init`
-   * fails only on the one pool-wide `definition` — none of these is decided
-   * by `definition`, so none says anything certain about any *other* slot:
-   * a sibling spawned earlier can be perfectly healthy and busy on its own
-   * task right now, and one still starting answers for itself by becoming
-   * ready or failing the same way. So the waiting backlog is only failed
-   * when this was the pool's last hope of ever draining it —
-   * `slots.length === 0` — and otherwise left alone, for a healthy sibling
-   * (or a later `encode()`) to serve.
-   */
-  function failIfHopeless(error: Error): void {
-    if (slots.length > 0) return;
-    const doomed = waiting.splice(0, waiting.length);
-    for (const task of doomed) {
-      abandon(task, error);
-    }
-  }
-
-  /**
-   * Normalizes any thrown or `AbortSignal.reason` value into an `Error`.
-   * Neither is guaranteed to already be one — a thrown value can be
-   * anything, and `reason` is typed `any` because a caller may pass any
-   * value to `controller.abort(reason)`.
-   */
-  function toError(thrown: unknown): Error {
-    return thrown instanceof Error ? thrown : new Error(String(thrown));
-  }
-
-  function spawnSlot(): void {
-    let port: WorkerPort;
-    try {
-      port = spawn();
-    } catch (thrown) {
-      failIfHopeless(toError(thrown));
-      return;
-    }
-    const initId = nextId++;
-    const slot: Slot = { port, initId, ready: false, busy: undefined };
-    slots.push(slot);
-    port.onMessage((message) => handleMessage(slot, message));
-    port.onError((error) => handlePortError(slot, error));
-    try {
-      port.post(
-        {
-          kind: 'init',
-          id: initId,
-          definition,
-          ...(geoidHeight !== undefined && { geoidHeight }),
-          ...(metresPerVerticalUnit !== undefined && { metresPerVerticalUnit }),
-        },
-        [],
-      );
-    } catch (thrown) {
-      // `init` never reached the Worker: this slot never became usable, the
-      // same outcome as a `failed` init reply, just discovered synchronously
-      // instead of over a message.
-      removeSlot(slot);
-      failIfHopeless(toError(thrown));
-    }
-  }
-
-  /**
-   * Drops a dead port from the pool and terminates it. `dispatch` treats a
-   * shrunken `slots` as room to spawn a replacement. Terminating here (not
-   * only in `destroy()`) matters because a `failed` init or an `onError`
-   * leaves the underlying Worker thread itself alive — it merely reported a
-   * problem — so leaving `slots` as the only reference to it would leak
-   * that thread and its laz-perf WASM instance.
-   */
-  function removeSlot(slot: Slot): void {
-    const index = slots.indexOf(slot);
-    if (index !== -1) slots.splice(index, 1);
-    slot.port.terminate();
-  }
-
-  /** Assigns as many waiting tasks as there are free, ready ports right now. */
-  function dispatch(): void {
-    while (waiting.length > 0) {
-      const slot = slots.find((candidate) => candidate.ready && candidate.busy === undefined);
-      if (slot === undefined) {
-        // No free, ready port exists right now. Growing the pool is not the
-        // only other way one can become available: a busy slot frees itself
-        // and calls dispatch() again, and so does a not-yet-ready slot, via
-        // handleMessage's `ready` branch. `unassigned` counts every slot not
-        // currently busy, ready or not — each one is capacity already paid
-        // for (a laz-perf WASM instance mid-startup) and arriving on its
-        // own, so spawning is only worth it when there is more waiting work
-        // than that already covers.
-        const unassigned = slots.filter((candidate) => candidate.busy === undefined).length;
-        if (slots.length < size && waiting.length > unassigned) spawnSlot();
-        return;
-      }
-      const task = waiting.shift();
-      if (task === undefined) return; // unreachable: the loop guard just checked this
-      slot.busy = task;
-      try {
-        slot.port.post(
-          {
-            kind: 'encode',
-            id: task.id,
-            compressed: task.request.compressed,
-            header: task.request.header,
-            pointCount: task.request.pointCount,
-          },
-          [task.request.compressed],
-        );
-      } catch (thrown) {
-        // The port accepted `init` but not this `encode` — a non-cloneable
-        // payload (a detached buffer, an unusable header) or a port that
-        // broke between the two. Either way this task never reached the
-        // Worker, so it is failed the same way a crashed port's task is
-        // (`handlePortError`): the slot is dropped, not left busy forever,
-        // and only this one task is doomed — a sibling waiting task may
-        // still succeed on a different port.
-        slot.busy = undefined;
-        removeSlot(slot);
-        // `post` itself can run caller code that settles `task` first — a
-        // `WorkerPort` is a public option, so a third-party one could abort
-        // `task`'s own signal from inside `post` before throwing. `finish`
-        // already ran in that case, so abandoning it again would release its
-        // lease a second time. `handlePortError` and `destroy()` guard the
-        // same way for the same reason.
-        if (!task.abandoned) {
-          abandon(task, toError(thrown));
-        }
-      }
-    }
-  }
+  const client: Client = {
+    bundle: {
+      key: JSON.stringify([definition, geoidHeight ?? null, metresPerVerticalUnit ?? null]),
+      definition,
+      geoidHeight,
+      metresPerVerticalUnit,
+    },
+    size: options.size ?? DEFAULT_POOL_SIZE,
+    waiting: [],
+    finish,
+  };
+  workers.attach(client);
+  const waiting = client.waiting;
 
   /**
    * The one place a task's lease is released — every terminal path routes
@@ -352,7 +673,7 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
     task.detachAbortListener?.();
     task.lease.release();
     admitWaiters();
-    dispatch();
+    workers.dispatch();
   }
 
   /**
@@ -402,11 +723,6 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
     }
   }
 
-  /** Fails `task` with `error` and finishes it. Shared by every path that fails a task outright: abort, a port error, a failed `init`, and `destroy()`. */
-  function abandon(task: Task, error: Error): void {
-    task.fail(error);
-    finish(task);
-  }
 
   /**
    * Cancels a task the caller no longer wants. If it is still waiting, it is
@@ -423,92 +739,7 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
     abandon(task, toError(reason));
   }
 
-  function handlePortError(slot: Slot, error: Error): void {
-    removeSlot(slot);
-    if (!slot.ready) {
-      // The Worker never started — a browser that refuses its script (a
-      // `worker-src` CSP that forbids `blob:`) fires exactly this. Nothing
-      // was posted to it, but the waiting tasks were counting on it.
-      // Spawning a replacement would ask the browser the same question, and
-      // when every Worker is refused that is a loop, so this is
-      // `failIfHopeless`'s case: a sibling still starting may yet serve the
-      // waiting tasks, and once none is left they fail with this error
-      // instead of holding their leases forever.
-      failIfHopeless(error);
-      return;
-    }
-    const task = slot.busy;
-    slot.busy = undefined;
-    // A crash between tasks (nothing assigned) or after this task was
-    // already abandoned needs no settling — either way, there is nothing
-    // left to fail.
-    if (task !== undefined && !task.abandoned) {
-      abandon(task, error);
-    }
-  }
 
-  function handleMessage(slot: Slot, message: FromWorker): void {
-    if (message.kind === 'ready') {
-      // A reply for a different init than this slot's own — for example one
-      // sent to another slot and somehow delivered here — must not mark
-      // this slot ready, the same way `done`/`failed` below only resolve
-      // the task whose id matches what this slot was actually given.
-      if (message.id !== slot.initId) return;
-      slot.ready = true;
-      dispatch();
-      return;
-    }
-
-    if (message.kind === 'failed' && message.id === slot.initId) {
-      // The Worker never became usable. `definition` is fixed for the whole
-      // pool's lifetime, so it fails the exact same way on a replacement —
-      // respawning immediately would ask the same question and expect a
-      // different answer, the same reasoning OVERVIEW §3 Decision 4 already
-      // applies to a 4xx (a request that is wrong stays wrong). Every task
-      // still waiting for a port fails now, with this reply's own error,
-      // rather than holding its lease forever on a retry that cannot
-      // succeed either. Nothing here spawns a replacement: a later
-      // `encode()` may still try again on a fresh port, so attempts stay
-      // bounded by demand rather than by replies.
-      //
-      // This also fails tasks a sibling port might have been about to take,
-      // which sounds harsh until you look at what can raise it: `init` fails
-      // only when `createTransformFromDefinition` throws, a pure function of
-      // that one pool-wide definition. A sibling that has not answered yet
-      // will fail identically when it does. There is no healthy sibling in
-      // this failure mode.
-      removeSlot(slot);
-      const doomed = waiting.splice(0, waiting.length);
-      for (const task of doomed) {
-        abandon(task, fromWire(message.error));
-      }
-      return;
-    }
-
-    const task = slot.busy;
-    // A `done`/`failed` for a slot with nothing assigned, or for an id that
-    // does not match what is assigned, is not this pool's to resolve.
-    if (task === undefined || task.id !== message.id) return;
-
-    slot.busy = undefined;
-    if (task.abandoned) {
-      // This task already finished — aborted while posted, or failed by
-      // `destroy()` while still posted; either way `slot.busy` was
-      // deliberately left pointing at it until this real reply arrived. Its
-      // lease was already released and its promise already settled. This
-      // reply only means the Worker finally finished the work nobody wants
-      // anymore — the slot is what was still occupied, and it is free now.
-      dispatch();
-      return;
-    }
-
-    if (message.kind === 'done') {
-      task.settle(message.pnts);
-    } else {
-      task.fail(fromWire(message.error));
-    }
-    finish(task);
-  }
 
   /**
    * `encode`'s actual body, named so `admitWaiters` can call it again for a
@@ -525,7 +756,7 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
       return admission;
     }
 
-    const id = nextId++;
+    const id = workers.nextId();
     // `resolve`/`reject` are only captured here — the executor does no
     // work of its own. `dispatch()` can spawn a Worker and start a WASM
     // instance (`spawnSlot`), which is real work with no business running
@@ -543,6 +774,7 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
       lease: admission.lease,
       settle,
       fail,
+      client,
       abandoned: false,
       detachAbortListener: undefined,
     };
@@ -560,7 +792,7 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
     }
 
     waiting.push(task);
-    dispatch();
+    workers.dispatch();
     return { verdict: 'admitted', pnts };
   }
 
@@ -600,21 +832,25 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
     });
   }
 
+
   return {
     encode: admitRequest,
     encodeWhenAdmitted,
 
-    warm(): void {
-      if (destroyed || slots.length > 0) return;
-      spawnSlot();
+    warm(port?: WorkerPort): void {
+      if (destroyed) {
+        port?.terminate();
+        return;
+      }
+      workers.warm(client, port);
     },
 
     destroy(): void {
       // Flips the one flag `admitRequest` checks, so no further work is
       // admitted from here on. `dispatch()` needs no flag of its own: the
       // very next step below empties `waiting`, and nothing can refill it
-      // once `destroyed` is true, so `dispatch()`'s own loop condition
-      // already stops it from acting on anything post-destroy.
+      // once `destroyed` is true, so `dispatch()` never finds this pool's
+      // work again.
       destroyed = true;
 
       // `encodeWhenAdmitted` callers still waiting for a lease never touched
@@ -642,16 +878,12 @@ export function createWorkerPool(options: WorkerPoolOptions): WorkerPool {
         abandon(task, new Error('WorkerPool destroyed'));
       }
 
-      // Posted tasks' ports are terminated regardless; a task already
-      // abandoned by an earlier abort was already failed and its lease
-      // already released, so only a still-live one needs settling here.
-      for (const slot of slots) {
-        const task = slot.busy;
-        if (task !== undefined && !task.abandoned) {
-          abandon(task, new Error('WorkerPool destroyed'));
-        }
-        slot.port.terminate();
-      }
+      // A task already abandoned by an earlier abort was already failed and
+      // its lease already released, so only a still-live one needs settling
+      // here. Its port is either terminated just below, with the set, or
+      // left to finish the chunk for a pool still using the set.
+      workers.abandonPosted(client, new Error('WorkerPool destroyed'));
+      workers.detach(client);
     },
   };
 }

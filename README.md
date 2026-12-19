@@ -200,8 +200,8 @@ Opens the file and returns a provider, after reading only its metadata.
 | Option | Default | What it does |
 |---|---|---|
 | `maximumScreenSpaceError` | `16` | Cesium's own quality knob, passed through. Lower means more tiles and more detail. |
-| `workerPoolSize` | `4` | How many Workers decode in parallel. |
-| `spawnWorker` | bundled Worker | Supply your own Worker, as a `WorkerPort`. See [Limits](#limits). |
+| `workerPoolSize` | `4` | How many Workers decode in parallel. Providers on the bundled Worker share one set of Workers per page, as many as the largest `workerPoolSize` among them. |
+| `spawnWorker` | bundled Worker | Supply your own Worker, as a `WorkerPort`. A provider given one keeps Workers of its own. See [Limits](#limits). |
 | `fetch` | `globalThis.fetch` | Every Range request goes through this. Use it to add auth headers, sign URLs, or route through a proxy. |
 | `signal` | — | Aborts `fromUrl` while it is still opening the file. |
 | `crs` | the file's own | The file's horizontal coordinate system, as a proj4 string or WKT, used instead of the one the file declares. See [Coordinate systems](#coordinate-systems). |
